@@ -49,6 +49,7 @@ public class AyvaRandom : PluginBase
 
     private static readonly string[] ActionNames =
     [
+        "AyvaRandom::Start",
         "AyvaRandom::Toggle",
         "AyvaRandom::Next",
         "AyvaRandom::Stop",
@@ -314,6 +315,7 @@ public class AyvaRandom : PluginBase
     {
         EnabledStrokes ??= [];
 
+        RegisterAction("AyvaRandom::Start", () => Enqueue(() => { if (!IsPlaying) StartCore(); }));
         RegisterAction("AyvaRandom::Toggle", () => Enqueue(TogglePlay));
         RegisterAction("AyvaRandom::Next", () => Enqueue(NextStroke));
         RegisterAction("AyvaRandom::Stop", () => Enqueue(() => StopCore(true)));

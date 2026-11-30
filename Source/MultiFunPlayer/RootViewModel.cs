@@ -25,6 +25,7 @@ internal sealed class RootViewModel : Conductor<IScreen>.Collection.AllActive, I
     [Inject] public MediaSourceViewModel MediaSource { get; set; }
     [Inject] public OutputTargetViewModel OutputTarget { get; set; }
     [Inject] public SettingsViewModel Settings { get; set; }
+    [Inject] public AiControlSettingsViewModel AiControl { get; set; }
     [Inject] public PluginStatusViewModel PluginStatus { get; set; }
     [Inject] public PluginViewModel Plugin { get; set; }
     [Inject] public InformationViewModel Information { get; set; }

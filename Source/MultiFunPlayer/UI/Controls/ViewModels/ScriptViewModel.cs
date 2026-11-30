@@ -1140,6 +1140,10 @@ internal sealed class ScriptViewModel : Screen, IDeviceAxisValueProvider, IScrip
         SetSyncBypass(false);
     }
 
+    /// <summary>判断当前实时值覆盖是否仍指向指定帧字典（用于 AI 编排引擎检测是否被其他覆盖源接管）。</summary>
+    internal bool IsLiveOverrideReference(IReadOnlyDictionary<DeviceAxis, double> reference)
+        => IsOverrideActive && reference != null && ReferenceEquals(_overrideLiveValues, reference);
+
     /// <summary>
     /// 「实时值」模式：插件直接提供各轴的当前值（例如 Ayva 随机行程插件实时生成动作）。
     /// 传 null 关闭该模式。非 null 时即视为覆盖已激活，轴的限位 / 限速 / 软启动等设置照旧生效。

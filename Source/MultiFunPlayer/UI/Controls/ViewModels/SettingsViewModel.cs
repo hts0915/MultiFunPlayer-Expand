@@ -12,6 +12,7 @@ internal sealed class SettingsViewModel : Conductor<IScreen>.Collection.OneActiv
     [Inject] public InputSettingsViewModel Input { get; set; }
     [Inject] public ShortcutSettingsViewModel Shortcut { get; set; }
     [Inject] public ButtplugServerSettingsViewModel ButtplugServer { get; set; }
+    [Inject] public AiControlSettingsViewModel AiControl { get; set; }
 
     public void ParametersInjected()
     {
@@ -22,5 +23,6 @@ internal sealed class SettingsViewModel : Conductor<IScreen>.Collection.OneActiv
         Items.Add(Input);
         Items.Add(Shortcut);
         Items.Add(ButtplugServer);
+        Items.Add(AiControl);
     }
 }

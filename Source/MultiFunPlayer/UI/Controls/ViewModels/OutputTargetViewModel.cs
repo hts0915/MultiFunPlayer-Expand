@@ -36,6 +36,9 @@ internal sealed class OutputTargetViewModel : Conductor<IOutputTarget>.Collectio
     /// <summary>Buttplug 服务器：在「输出目标」面板里就能开关（详细设置在「设置 → Buttplug」）。</summary>
     [Inject] public ButtplugServerSettingsViewModel ButtplugServer { get; set; }
 
+    /// <summary>AI 控制服务：在「输出目标」面板里一键开关与停止 AI 动作（详细设置在「设置 → AI 控制」）。</summary>
+    [Inject] public AiControlSettingsViewModel AiControl { get; set; }
+
     public bool ContentVisible { get; set; }
     public int ScanDelay { get; set; } = 2500;
     public int ScanInterval { get; set; } = 5000;
@@ -366,6 +369,18 @@ internal sealed class OutputTargetViewModel : Conductor<IOutputTarget>.Collectio
 
     /// <summary>「输出目标」面板上的 Buttplug 服务器「重启」按钮。</summary>
     public void OnRestartButtplugServer() => ButtplugServer?.OnRestart();
+
+    /// <summary>「输出目标」面板上的 AI 控制服务「重启」按钮。</summary>
+    public void OnRestartAiControlServer() => AiControl?.OnRestart();
+
+    /// <summary>「输出目标」面板上的 AI「暂停 / 恢复」按钮。</summary>
+    public void OnTogglePauseAiControlMotion() => AiControl?.OnTogglePauseMotion();
+
+    /// <summary>「输出目标」面板上的 AI「下一阶段」按钮。</summary>
+    public void OnSkipAiControlStage() => AiControl?.OnSkipNextStage();
+
+    /// <summary>「输出目标」面板上的「停止 AI」按钮。</summary>
+    public void OnStopAiControlMotion() => AiControl?.OnStopMotion();
 
     private async Task DetectWifiDeviceAsync()
     {

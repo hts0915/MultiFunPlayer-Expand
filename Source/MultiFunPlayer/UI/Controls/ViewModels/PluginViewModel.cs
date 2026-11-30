@@ -226,4 +226,24 @@ internal sealed class PluginViewModel : Conductor<PluginContainer>.Collection.On
         if (ActiveItem != first)
             ActiveItem = first;
     }
+
+    /// <summary>按插件文件名（不含扩展名，如 ScriptPreset / AyvaRandom）展开并切换到对应插件标签页，让界面与 AI 操作同步。</summary>
+    public void ActivatePluginByFileName(string fileNameWithoutExtension)
+    {
+        if (string.IsNullOrWhiteSpace(fileNameWithoutExtension))
+            return;
+
+        Execute.OnUIThread(() =>
+        {
+            var match = Items.FirstOrDefault(x =>
+                System.IO.Path.GetFileNameWithoutExtension(x.File.Name)
+                    .Equals(fileNameWithoutExtension, StringComparison.OrdinalIgnoreCase));
+            if (match == null)
+                return;
+
+            ContentVisible = true;
+            if (ActiveItem != match)
+                ActiveItem = match;
+        });
+    }
 }
