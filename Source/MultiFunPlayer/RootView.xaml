@@ -56,10 +56,10 @@
                            Style="{StaticResource WindowTitleTextBlockStyle}"
                            Text="{Binding DataContext.WindowTitleVersion, Mode=OneTime, RelativeSource={RelativeSource AncestorType={x:Type controls:MaterialWindow}}}"/>
 
-                <!-- AI 接管实时胶囊徽章：仅在 AI 正在控制设备时显示，运行中绿色、暂停橙色 -->
+                <!-- AI 接管实时胶囊徽章：仅在 AI 正在控制设备时显示，运行中绿色、暂停橙色，附带一键停止按钮 -->
                 <Border DockPanel.Dock="Left"
                         Margin="10 0 0 0"
-                        Padding="8 2 8 2"
+                        Padding="8 2 4 2"
                         VerticalAlignment="Center"
                         CornerRadius="10"
                         Visibility="{Binding DataContext.AiControl.IsMotionActive, RelativeSource={RelativeSource AncestorType={x:Type controls:MaterialWindow}}, Converter={StaticResource BooleanToVisibilityConverter}}">
@@ -85,6 +85,19 @@
                                    FontWeight="SemiBold"
                                    Foreground="White"
                                    Text="{Binding DataContext.AiControl.TitleBadgeText, Mode=OneWay, RelativeSource={RelativeSource AncestorType={x:Type controls:MaterialWindow}}}"/>
+                        <Button Width="18"
+                                Height="18"
+                                Margin="4 0 0 0"
+                                Padding="0"
+                                VerticalAlignment="Center"
+                                Style="{StaticResource MaterialDesignFlatButton}"
+                                Click="{s:Action OnStopAiFromTitleBar}"
+                                ToolTip="一键停止 AI 控制">
+                            <material:PackIcon Width="13"
+                                               Height="13"
+                                               Foreground="White"
+                                               Kind="StopCircleOutline"/>
+                        </Button>
                     </StackPanel>
                 </Border>
 
@@ -177,12 +190,24 @@
                 <Button DockPanel.Dock="Right"
                         Style="{StaticResource WindowButtonStyle}"
                         Height="32"
-                        Click="{s:Action OnPluginClick}">
+                        Click="{s:Action OnPluginClick}"
+                        ToolTip="插件管理">
                     <material:PackIcon Width="24"
                                        Height="24"
                                        Margin="0"
                                        Foreground="{Binding BorderForegroundBrush, RelativeSource={RelativeSource AncestorType={x:Type controls:MaterialWindow}}}"
                                        Kind="PowerPlug"/>
+                </Button>
+                <Button DockPanel.Dock="Right"
+                        Style="{StaticResource WindowButtonStyle}"
+                        Height="32"
+                        Click="{s:Action OnCycleLayoutMode}"
+                        ToolTip="切换窗口布局（横向三栏 / 分页 / 纵向）">
+                    <material:PackIcon Width="22"
+                                       Height="22"
+                                       Margin="0"
+                                       Foreground="{Binding BorderForegroundBrush, RelativeSource={RelativeSource AncestorType={x:Type controls:MaterialWindow}}}"
+                                       Kind="ViewColumnOutline"/>
                 </Button>
             </DockPanel>
         </DataTemplate>
@@ -191,49 +216,244 @@
                          Identifier="RootDialog"
                          UseLayoutRounding="True">
         <Grid>
-            <ScrollViewer Focusable="False"
-                          HorizontalScrollBarVisibility="Disabled"
-                          VerticalScrollBarVisibility="Auto">
-                <ScrollViewer.Style>
-                    <Style BasedOn="{StaticResource WindowScrollViewer}" TargetType="{x:Type ScrollViewer}">
+            <ContentControl Focusable="False">
+                <ContentControl.Style>
+                    <Style TargetType="{x:Type ContentControl}">
+                        <!-- 默认：横向三栏（并排三页：最左「脚本预设/Ayva」，中间「脚本与轴」，最右「连接与服务」，支持拖拽调整比例，三栏独立滚动） -->
                         <Setter Property="Content">
                             <Setter.Value>
-                                <StackPanel Margin="10" Orientation="Vertical">
-                                    <ContentControl s:View.Model="{Binding Plugin}"/>
-                                    <ContentControl s:View.Model="{Binding MediaSource}"/>
-                                    <ContentControl s:View.Model="{Binding Script}"/>
-                                    <ContentControl s:View.Model="{Binding OutputTarget}"/>
-                                </StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="0.95*" MinWidth="340"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="1.2*" MinWidth="420"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="0.95*" MinWidth="360"/>
+                                    </Grid.ColumnDefinitions>
+
+                                    <!-- 最左页：脚本预设 & Ayva 随机 -->
+                                    <ScrollViewer Grid.Column="0"
+                                                  Style="{StaticResource WindowScrollViewer}"
+                                                  Focusable="False"
+                                                  HorizontalScrollBarVisibility="Disabled"
+                                                  VerticalScrollBarVisibility="Auto">
+                                        <StackPanel Margin="10 10 5 10" Orientation="Vertical">
+                                            <ContentControl s:View.Model="{Binding Plugin}"/>
+                                        </StackPanel>
+                                    </ScrollViewer>
+
+                                    <GridSplitter Grid.Column="1"
+                                                  Width="5"
+                                                  HorizontalAlignment="Center"
+                                                  VerticalAlignment="Stretch"
+                                                  Background="{DynamicResource MaterialDesignDivider}"
+                                                  Cursor="SizeWE"
+                                                  Opacity="0.45"
+                                                  ResizeBehavior="PreviousAndNext"
+                                                  ResizeDirection="Columns"
+                                                  ShowsPreview="False"/>
+
+                                    <!-- 中间页：视频控制条、热力图波形与各轴参数 -->
+                                    <ScrollViewer Grid.Column="2"
+                                                  Style="{StaticResource WindowScrollViewer}"
+                                                  Focusable="False"
+                                                  HorizontalScrollBarVisibility="Disabled"
+                                                  VerticalScrollBarVisibility="Auto">
+                                        <StackPanel Margin="5 10 5 10" Orientation="Vertical">
+                                            <ContentControl s:View.Model="{Binding Script}"/>
+                                        </StackPanel>
+                                    </ScrollViewer>
+
+                                    <GridSplitter Grid.Column="3"
+                                                  Width="5"
+                                                  HorizontalAlignment="Center"
+                                                  VerticalAlignment="Stretch"
+                                                  Background="{DynamicResource MaterialDesignDivider}"
+                                                  Cursor="SizeWE"
+                                                  Opacity="0.45"
+                                                  ResizeBehavior="PreviousAndNext"
+                                                  ResizeDirection="Columns"
+                                                  ShowsPreview="False"/>
+
+                                    <!-- 最右页：媒体源 + 输出目标 / Buttplug / AI 控制 -->
+                                    <ScrollViewer Grid.Column="4"
+                                                  Style="{StaticResource WindowScrollViewer}"
+                                                  Focusable="False"
+                                                  HorizontalScrollBarVisibility="Disabled"
+                                                  VerticalScrollBarVisibility="Auto">
+                                        <StackPanel Margin="5 10 10 10" Orientation="Vertical">
+                                            <ContentControl s:View.Model="{Binding MediaSource}"/>
+                                            <ContentControl s:View.Model="{Binding OutputTarget}"/>
+                                        </StackPanel>
+                                    </ScrollViewer>
+                                </Grid>
                             </Setter.Value>
                         </Setter>
                         <Style.Triggers>
-                            <DataTrigger Binding="{Binding DataContext.Settings.General.AppOrientation, RelativeSource={RelativeSource AncestorType={x:Type controls:MaterialWindow}}}" Value="Horizontal">
+                            <!-- 分页（三页切换） -->
+                            <DataTrigger Binding="{Binding DataContext.Settings.General.AppLayoutMode, RelativeSource={RelativeSource AncestorType={x:Type controls:MaterialWindow}}}" Value="Paged">
                                 <Setter Property="Content">
                                     <Setter.Value>
-                                        <Grid>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="*"/>
-                                            </Grid.ColumnDefinitions>
+                                        <DockPanel LastChildFill="True">
+                                            <Border DockPanel.Dock="Top"
+                                                    Padding="10 6 10 0"
+                                                    Background="{DynamicResource MaterialDesignToolBarBackground}"
+                                                    BorderBrush="{DynamicResource MaterialDesignDivider}"
+                                                    BorderThickness="0 0 0 1">
+                                                <UniformGrid Columns="3">
+                                                    <Button Height="34"
+                                                            Padding="8 0"
+                                                            BorderThickness="0 0 0 2"
+                                                            Click="{s:Action OnSelectPluginPage}">
+                                                        <Button.Style>
+                                                            <Style BasedOn="{StaticResource MaterialDesignFlatButton}" TargetType="Button">
+                                                                <Setter Property="BorderBrush" Value="Transparent"/>
+                                                                <Setter Property="Foreground" Value="{DynamicResource MaterialDesignBody}"/>
+                                                                <Setter Property="Opacity" Value="0.65"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsPluginPage}" Value="True">
+                                                                        <Setter Property="BorderBrush" Value="{DynamicResource PrimaryHueMidBrush}"/>
+                                                                        <Setter Property="Foreground" Value="{DynamicResource PrimaryHueMidBrush}"/>
+                                                                        <Setter Property="Opacity" Value="1"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Button.Style>
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <material:PackIcon Width="17"
+                                                                               Height="17"
+                                                                               Margin="0 0 5 0"
+                                                                               VerticalAlignment="Center"
+                                                                               Kind="PowerPlug"/>
+                                                            <TextBlock VerticalAlignment="Center"
+                                                                       FontSize="13"
+                                                                       FontWeight="SemiBold"
+                                                                       Text="预设与随机"/>
+                                                        </StackPanel>
+                                                    </Button>
 
-                                            <StackPanel Grid.Column="0"
-                                                        Margin="10"
-                                                        Orientation="Vertical">
+                                                    <Button Height="34"
+                                                            Padding="8 0"
+                                                            BorderThickness="0 0 0 2"
+                                                            Click="{s:Action OnSelectScriptPage}">
+                                                        <Button.Style>
+                                                            <Style BasedOn="{StaticResource MaterialDesignFlatButton}" TargetType="Button">
+                                                                <Setter Property="BorderBrush" Value="Transparent"/>
+                                                                <Setter Property="Foreground" Value="{DynamicResource MaterialDesignBody}"/>
+                                                                <Setter Property="Opacity" Value="0.65"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsScriptPage}" Value="True">
+                                                                        <Setter Property="BorderBrush" Value="{DynamicResource PrimaryHueMidBrush}"/>
+                                                                        <Setter Property="Foreground" Value="{DynamicResource PrimaryHueMidBrush}"/>
+                                                                        <Setter Property="Opacity" Value="1"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Button.Style>
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <material:PackIcon Width="17"
+                                                                               Height="17"
+                                                                               Margin="0 0 5 0"
+                                                                               VerticalAlignment="Center"
+                                                                               Kind="PlayCircleOutline"/>
+                                                            <TextBlock VerticalAlignment="Center"
+                                                                       FontSize="13"
+                                                                       FontWeight="SemiBold"
+                                                                       Text="脚本与轴"/>
+                                                        </StackPanel>
+                                                    </Button>
+
+                                                    <Button Height="34"
+                                                            Padding="8 0"
+                                                            BorderThickness="0 0 0 2"
+                                                            Click="{s:Action OnSelectConnectionPage}">
+                                                        <Button.Style>
+                                                            <Style BasedOn="{StaticResource MaterialDesignFlatButton}" TargetType="Button">
+                                                                <Setter Property="BorderBrush" Value="Transparent"/>
+                                                                <Setter Property="Foreground" Value="{DynamicResource MaterialDesignBody}"/>
+                                                                <Setter Property="Opacity" Value="0.65"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsConnectionPage}" Value="True">
+                                                                        <Setter Property="BorderBrush" Value="{DynamicResource PrimaryHueMidBrush}"/>
+                                                                        <Setter Property="Foreground" Value="{DynamicResource PrimaryHueMidBrush}"/>
+                                                                        <Setter Property="Opacity" Value="1"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Button.Style>
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <material:PackIcon Width="17"
+                                                                               Height="17"
+                                                                               Margin="0 0 5 0"
+                                                                               VerticalAlignment="Center"
+                                                                               Kind="LanConnect"/>
+                                                            <TextBlock VerticalAlignment="Center"
+                                                                       FontSize="13"
+                                                                       FontWeight="SemiBold"
+                                                                       Text="连接与服务"/>
+                                                            <Ellipse Width="7"
+                                                                     Height="7"
+                                                                     Margin="6 0 0 0"
+                                                                     VerticalAlignment="Center"
+                                                                     Fill="#43A047"
+                                                                     Visibility="{Binding AiControl.IsMotionActive, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                                                        </StackPanel>
+                                                    </Button>
+                                                </UniformGrid>
+                                            </Border>
+
+                                            <ScrollViewer Style="{StaticResource WindowScrollViewer}"
+                                                          Focusable="False"
+                                                          HorizontalScrollBarVisibility="Disabled"
+                                                          VerticalScrollBarVisibility="Auto">
+                                                <Grid>
+                                                    <StackPanel Margin="10"
+                                                                Orientation="Vertical"
+                                                                Visibility="{Binding IsPluginPage, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                                        <ContentControl s:View.Model="{Binding Plugin}"/>
+                                                    </StackPanel>
+
+                                                    <StackPanel Margin="10"
+                                                                Orientation="Vertical"
+                                                                Visibility="{Binding IsScriptPage, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                                        <ContentControl s:View.Model="{Binding Script}"/>
+                                                    </StackPanel>
+
+                                                    <StackPanel Margin="10"
+                                                                Orientation="Vertical"
+                                                                Visibility="{Binding IsConnectionPage, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                                        <ContentControl s:View.Model="{Binding MediaSource}"/>
+                                                        <ContentControl s:View.Model="{Binding OutputTarget}"/>
+                                                    </StackPanel>
+                                                </Grid>
+                                            </ScrollViewer>
+                                        </DockPanel>
+                                    </Setter.Value>
+                                </Setter>
+                            </DataTrigger>
+
+                            <!-- 纵向（单列） -->
+                            <DataTrigger Binding="{Binding DataContext.Settings.General.AppLayoutMode, RelativeSource={RelativeSource AncestorType={x:Type controls:MaterialWindow}}}" Value="Vertical">
+                                <Setter Property="Content">
+                                    <Setter.Value>
+                                        <ScrollViewer Style="{StaticResource WindowScrollViewer}"
+                                                      Focusable="False"
+                                                      HorizontalScrollBarVisibility="Disabled"
+                                                      VerticalScrollBarVisibility="Auto">
+                                            <StackPanel Margin="10" Orientation="Vertical">
                                                 <ContentControl s:View.Model="{Binding Plugin}"/>
                                                 <ContentControl s:View.Model="{Binding MediaSource}"/>
+                                                <ContentControl s:View.Model="{Binding Script}"/>
                                                 <ContentControl s:View.Model="{Binding OutputTarget}"/>
                                             </StackPanel>
-                                            <ContentControl s:View.Model="{Binding Script}"
-                                                            Grid.Column="1"
-                                                            Margin="10"/>
-                                        </Grid>
+                                        </ScrollViewer>
                                     </Setter.Value>
                                 </Setter>
                             </DataTrigger>
                         </Style.Triggers>
                     </Style>
-                </ScrollViewer.Style>
-            </ScrollViewer>
+                </ContentControl.Style>
+            </ContentControl>
 
             <material:Snackbar MessageQueue="{Binding SnackbarMessageQueue}"/>
         </Grid>

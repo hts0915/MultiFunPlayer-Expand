@@ -4,144 +4,84 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:s="https://github.com/canton7/Stylet"
-             d:DesignHeight="450"
-             d:DesignWidth="800"
+             d:DesignHeight="320"
+             d:DesignWidth="400"
              x:ClassModifier="internal"
              mc:Ignorable="d">
-    <Grid Margin="20">
-        <StackPanel>
-            <DockPanel Margin="0 0 0 8" LastChildFill="False">
-                <TextBlock DockPanel.Dock="Left"
-                           MinWidth="150"
-                           VerticalAlignment="Center"
-                           Text="启用 AI 控制服务："/>
+    <StackPanel Margin="12 10 12 12">
+        <Grid Margin="0 0 0 8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="125"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
 
-                <CheckBox DockPanel.Dock="Left"
-                          VerticalAlignment="Center"
-                          IsChecked="{Binding Enabled}"/>
+            <TextBlock Grid.Row="0" Grid.Column="0" Margin="0 0 8 6" VerticalAlignment="Center" Text="监听端口："/>
+            <StackPanel Grid.Row="0" Grid.Column="1" Margin="0 0 0 6" Orientation="Horizontal">
+                <TextBox Width="80" VerticalAlignment="Center" Text="{Binding Port}"/>
+                <TextBlock Margin="8 0 0 0" VerticalAlignment="Center" FontSize="11" Opacity="0.7" Text="默认 12346（仅本机）"/>
+            </StackPanel>
 
-                <Button DockPanel.Dock="Left"
-                        MinWidth="60"
-                        Margin="10 0 0 0"
-                        Style="{StaticResource MaterialDesignFlatButton}"
-                        Click="{s:Action OnRestart}"
-                        Content="重启"/>
+            <TextBlock Grid.Row="1" Grid.Column="0" Margin="0 0 8 0" VerticalAlignment="Center" Text="AI 接管时暂停视频："/>
+            <CheckBox Grid.Row="1"
+                      Grid.Column="1"
+                      VerticalAlignment="Center"
+                      IsChecked="{Binding AutoPauseVideoOnTakeover}"
+                      ToolTip="AI 开始编排时暂停视频；手动重新播放视频时 AI 自动交还控制权"/>
+        </Grid>
 
-                <Button DockPanel.Dock="Left"
-                        MinWidth="60"
-                        Margin="6 0 0 0"
-                        Style="{StaticResource MaterialDesignFlatButton}"
-                        Click="{s:Action OnStop}"
-                        Content="停止服务"/>
+        <Border Margin="0 0 0 8"
+                Padding="8 6 8 6"
+                Background="{DynamicResource MaterialDesignToolBarBackground}"
+                CornerRadius="4">
+            <StackPanel>
+                <TextBlock FontSize="11" TextWrapping="Wrap">
+                    <Run Text="MCP："/><Run Text="{Binding McpUrl, Mode=OneWay}"/>
+                </TextBlock>
+                <TextBlock Margin="0 3 0 0" FontSize="11" TextWrapping="Wrap">
+                    <Run Text="REST："/><Run Text="{Binding BaseUrl, Mode=OneWay}"/><Run Text="/api/v1"/>
+                </TextBlock>
+                <TextBlock Margin="0 3 0 0" FontSize="11" TextWrapping="Wrap">
+                    <Run Text="WebSocket："/><Run Text="{Binding WebSocketUrl, Mode=OneWay}"/>
+                </TextBlock>
+                <TextBlock Margin="0 3 0 0" FontSize="11" TextWrapping="Wrap">
+                    <Run Text="当前动作："/><Run Text="{Binding MotionSummary, Mode=OneWay}"/>
+                </TextBlock>
+                <TextBlock Margin="0 3 0 0" FontSize="11" TextWrapping="Wrap">
+                    <Run Text="最后指令："/><Run Text="{Binding LastCommand, Mode=OneWay}"/>
+                </TextBlock>
+            </StackPanel>
+        </Border>
 
-                <Button DockPanel.Dock="Left"
-                        MinWidth="76"
-                        Margin="6 0 0 0"
-                        Style="{StaticResource MaterialDesignFlatButton}"
-                        Click="{s:Action OnTogglePauseMotion}"
-                        IsEnabled="{Binding IsMotionActive}"
-                        Content="暂停/恢复"/>
+        <WrapPanel Margin="0 0 0 6">
+            <Button Margin="0 0 8 4"
+                    Padding="10 4"
+                    FontSize="12"
+                    Style="{StaticResource MaterialDesignOutlinedButton}"
+                    Click="{s:Action OnCopyMcpConfig}"
+                    Content="复制 MCP 配置 JSON"/>
+            <Button Margin="0 0 6 4"
+                    Padding="8 4"
+                    FontSize="12"
+                    Style="{StaticResource MaterialDesignFlatButton}"
+                    Click="{s:Action OnTogglePauseMotion}"
+                    IsEnabled="{Binding IsMotionActive}"
+                    Content="暂停/恢复"/>
+            <Button Margin="0 0 0 4"
+                    Padding="8 4"
+                    FontSize="12"
+                    Style="{StaticResource MaterialDesignFlatButton}"
+                    Click="{s:Action OnStopMotion}"
+                    IsEnabled="{Binding IsMotionActive}"
+                    Content="停止 AI"/>
+        </WrapPanel>
 
-                <Button DockPanel.Dock="Left"
-                        MinWidth="76"
-                        Margin="4 0 0 0"
-                        Style="{StaticResource MaterialDesignFlatButton}"
-                        Click="{s:Action OnSkipNextStage}"
-                        IsEnabled="{Binding HasMultipleStages}"
-                        Content="下一阶段"/>
-
-                <Button DockPanel.Dock="Left"
-                        MinWidth="84"
-                        Margin="4 0 0 0"
-                        Style="{StaticResource MaterialDesignFlatButton}"
-                        Click="{s:Action OnStopMotion}"
-                        IsEnabled="{Binding IsMotionActive}"
-                        Content="停止 AI 动作"/>
-            </DockPanel>
-
-            <DockPanel Margin="0 0 0 8" LastChildFill="False">
-                <TextBlock DockPanel.Dock="Left"
-                           MinWidth="150"
-                           VerticalAlignment="Center"
-                           Text="监听端口："/>
-
-                <TextBox DockPanel.Dock="Left"
-                         Width="90"
-                         VerticalAlignment="Center"
-                         Text="{Binding Port}"/>
-
-                <TextBlock DockPanel.Dock="Left"
-                           Margin="8 0 0 0"
-                           VerticalAlignment="Center"
-                           FontSize="12"
-                           Opacity="0.7"
-                           Text="（默认 12346，仅监听本机 127.0.0.1 与 ::1，不暴露局域网）"/>
-            </DockPanel>
-
-            <DockPanel Margin="0 0 0 12" LastChildFill="False">
-                <TextBlock DockPanel.Dock="Left"
-                           MinWidth="150"
-                           VerticalAlignment="Center"
-                           Text="AI 接管时暂停视频："/>
-
-                <CheckBox DockPanel.Dock="Left"
-                          VerticalAlignment="Center"
-                          IsChecked="{Binding AutoPauseVideoOnTakeover}"/>
-
-                <TextBlock DockPanel.Dock="Left"
-                           Margin="8 0 0 0"
-                           VerticalAlignment="Center"
-                           FontSize="12"
-                           Opacity="0.7"
-                           Text="（开始 AI 编排时暂停当前视频播放；你手动重新播视频时 AI 会自动交还控制权）"/>
-            </DockPanel>
-
-            <Border Margin="0 0 0 12"
-                    Padding="10 8 10 8"
-                    Background="{DynamicResource MaterialDesignToolBarBackground}"
-                    CornerRadius="4">
-                <StackPanel>
-                    <TextBlock FontSize="12" TextWrapping="Wrap">
-                        <Run Text="状态："/><Run Text="{Binding StatusText, Mode=OneWay}"/>
-                    </TextBlock>
-                    <TextBlock Margin="0 4 0 0" FontSize="12" TextWrapping="Wrap">
-                        <Run Text="MCP 地址（Streamable HTTP）："/><Run Text="{Binding McpUrl, Mode=OneWay}"/>
-                    </TextBlock>
-                    <TextBlock Margin="0 4 0 0" FontSize="12" TextWrapping="Wrap">
-                        <Run Text="REST API 地址："/><Run Text="{Binding BaseUrl, Mode=OneWay}"/><Run Text="/api/v1"/>
-                    </TextBlock>
-                    <TextBlock Margin="0 4 0 0" FontSize="12" TextWrapping="Wrap">
-                        <Run Text="WebSocket 地址："/><Run Text="{Binding WebSocketUrl, Mode=OneWay}"/>
-                    </TextBlock>
-                    <TextBlock Margin="0 4 0 0" FontSize="12" TextWrapping="Wrap">
-                        <Run Text="当前动作："/><Run Text="{Binding MotionSummary, Mode=OneWay}"/>
-                    </TextBlock>
-                    <TextBlock Margin="0 4 0 0" FontSize="12" TextWrapping="Wrap">
-                        <Run Text="最后一条 AI 指令："/><Run Text="{Binding LastCommand, Mode=OneWay}"/>
-                    </TextBlock>
-                </StackPanel>
-            </Border>
-
-            <DockPanel Margin="0 0 0 10" LastChildFill="False">
-                <Button DockPanel.Dock="Left"
-                        Style="{StaticResource MaterialDesignOutlinedButton}"
-                        Click="{s:Action OnCopyMcpConfig}"
-                        Content="复制 MCP 配置 JSON"/>
-
-                <TextBlock DockPanel.Dock="Left"
-                           Margin="10 0 0 0"
-                           VerticalAlignment="Center"
-                           FontSize="12"
-                           Opacity="0.7"
-                           Text="可直接粘贴到支持 HTTP MCP 的客户端；stdio 客户端请用 tools/mcp-bridge/mfp-mcp.mjs"/>
-            </DockPanel>
-
-            <TextBlock MaxWidth="520"
-                       HorizontalAlignment="Left"
-                       FontSize="12"
-                       Opacity="0.7"
-                       TextWrapping="Wrap"
-                       Text="说明：启用后，外部 AI（Deepseek Harness / Antigravity / Cursor / Claude / SillyTavern 等）可通过 MCP、HTTP REST 或 WebSocket 查询状态并下发高层动作编排（42 条内置多轴行程、自定义连续波形、多阶段渐变节奏、运行中平滑调速/调强、预设脚本与 Ayva 随机）。所有指令走本程序轴管线，轴限位、限速、软启动与自动归位照常生效；快捷键可绑定 AiControl::Stop 一键停机。"/>
-        </StackPanel>
-    </Grid>
+        <TextBlock FontSize="11"
+                   Opacity="0.65"
+                   TextWrapping="Wrap"
+                   Text="支持 DeepSeek Harness / Antigravity / Cursor / Claude / SillyTavern；快捷键可绑定 AiControl::Stop 与 AiControl::TogglePause。"/>
+    </StackPanel>
 </UserControl>

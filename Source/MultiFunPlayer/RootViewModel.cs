@@ -33,10 +33,35 @@ internal sealed class RootViewModel : Conductor<IScreen>.Collection.AllActive, I
 
     public bool DisablePopup { get; set; }
 
-    public double WindowWidth { get; set; } = 600;
+    public double WindowWidth { get; set; } = 1520;
     public double WindowHeight { get; set; }
     public double WindowLeft { get; set; }
     public double WindowTop { get; set; }
+
+    /// <summary>分页布局当前页：0 = 插件（脚本预设/Ayva），1 = 脚本与轴，2 = 连接与服务（媒体源 + 输出目标/Buttplug/AI）。</summary>
+    public int SelectedPageIndex { get; set; } = 0;
+    public bool IsPluginPage => SelectedPageIndex == 0;
+    public bool IsScriptPage => SelectedPageIndex == 1;
+    public bool IsConnectionPage => SelectedPageIndex == 2;
+
+    public void OnSelectPluginPage() => SelectedPageIndex = 0;
+    public void OnSelectScriptPage() => SelectedPageIndex = 1;
+    public void OnSelectConnectionPage() => SelectedPageIndex = 2;
+    public void OnStopAiFromTitleBar() => AiControl?.OnStopMotion();
+
+    /// <summary>标题栏快捷切换布局：横向三栏 → 分页 → 纵向。</summary>
+    public void OnCycleLayoutMode()
+    {
+        if (Settings?.General == null)
+            return;
+
+        Settings.General.AppLayoutMode = Settings.General.AppLayoutMode switch
+        {
+            AppLayoutMode.Horizontal => AppLayoutMode.Paged,
+            AppLayoutMode.Paged => AppLayoutMode.Vertical,
+            _ => AppLayoutMode.Horizontal,
+        };
+    }
 
     public string WindowTitleVersion => GitVersionInformation.CommitsSinceVersionSource == "0" ? $"v{GitVersionInformation.MajorMinorPatch}"
                                                                                                : $"v{GitVersionInformation.MajorMinorPatch}.{GitVersionInformation.ShortSha}";
@@ -77,6 +102,11 @@ internal sealed class RootViewModel : Conductor<IScreen>.Collection.AllActive, I
         // 那时 Application.Current.MainWindow 还是 null，OnAllowWindowResizeChanged 会直接返回，
         // 所以这里在窗口确实存在之后再应用一次，否则启动后会一直停在 CanMinimize 无法拉伸。
         Settings.General.OnAllowWindowResizeChanged();
+
+        // 分页布局下第 2 页初始折叠，主动触发一次后台自动扫描与启动自动连接，
+        // 保证一启动就能自动连上数据线 / 准备蓝牙和 WiFi / 自动检测播放器。
+        MediaSource?.EnsureStarted();
+        OutputTarget?.EnsureStarted();
 
         var source = PresentationSource.FromVisual(window) as HwndSource;
         source.AddHook(MessageSink);

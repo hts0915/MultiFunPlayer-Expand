@@ -21,7 +21,11 @@ internal sealed class ButtplugServerSettingsViewModel : Screen, IHandle<Settings
     private readonly IContainer _container;
     private ButtplugServer _server;
     private bool _loading;
+    private bool _syncingAxes;
     private bool _dirty;
+
+    /// <summary>暴露轴多选框列表（自动读取「设置 → 设备」里已启用的全部轴）。</summary>
+    public List<ButtplugAxisOption> AxisOptions { get; } = [];
 
     /// <summary>
     /// 服务器延迟到真正启动时才创建：这样本页的构造不依赖 <see cref="ScriptViewModel"/>，
@@ -88,20 +92,29 @@ internal sealed class ButtplugServerSettingsViewModel : Screen, IHandle<Settings
             if (_server == null)
                 return "未启动";
             if (_server.IsRunning)
-                return $"运行中　{_server.ListenAddress}　设备名：{_server.DeviceName}　客户端：{ClientCount}{(_dirty ? "　⚠ 设置已改，点「重启」生效" : string.Empty)}";
+                return $"运行中　{_server.ListenAddress}　设备名：{_server.DeviceName}　客户端：{ClientCount}{(_dirty ? "　⚠ 端口已改，点「重启」生效" : string.Empty)}";
             return string.IsNullOrEmpty(_server.LastError) ? "未运行" : $"未运行（上次启动失败：{_server.LastError}）";
         }
     }
 
-    // 端口 / 设备名 / 暴露的轴等改动不会立即生效，标记一下让状态栏提示去点「重启」
+    // 只有修改监听端口需要重启监听套接字；其余配置全部实时热更新（不断开已连客户端）
     public void OnPortChanged() => MarkDirty();
-    public void OnServerNameChanged() => MarkDirty();
-    public void OnDeviceNameChanged() => MarkDirty();
-    public void OnExposedAxesChanged() => MarkDirty();
-    public void OnAutoTakeoverChanged() => MarkDirty();
-    public void OnIdleRestoreSecondsChanged() => MarkDirty();
-    public void OnForceCompatChanged() => MarkDirty();
-    public void OnRotateAsLinearChanged() => MarkDirty();
+    public void OnServerNameChanged() => ApplyHotUpdate();
+    public void OnDeviceNameChanged() => ApplyHotUpdate();
+    public void OnExposedAxesChanged() => ApplyHotUpdate();
+    public void OnAutoTakeoverChanged() => ApplyHotUpdate();
+    public void OnIdleRestoreSecondsChanged() => ApplyHotUpdate();
+    public void OnForceCompatChanged() => ApplyHotUpdate();
+    public void OnRotateAsLinearChanged() => ApplyHotUpdate();
+
+    private void ApplyHotUpdate()
+    {
+        if (_loading || !IsRunning)
+            return;
+
+        _server?.UpdateOptions(BuildOptions());
+        RefreshStatus();
+    }
 
     private void MarkDirty()
     {
@@ -117,6 +130,51 @@ internal sealed class ButtplugServerSettingsViewModel : Screen, IHandle<Settings
         DisplayName = "Buttplug";
         _container = container;
         eventAggregator.Subscribe(this);
+
+        if (!DeviceAxis.All.IsDefault)
+        {
+            foreach (var axis in DeviceAxis.All)
+                AxisOptions.Add(new ButtplugAxisOption(axis.Name, axis.FriendlyName, HandleAxisSelectionChanged));
+        }
+
+        SyncAxisOptionsFromExposedAxes();
+    }
+
+    private void HandleAxisSelectionChanged()
+    {
+        if (_syncingAxes)
+            return;
+
+        _syncingAxes = true;
+        try
+        {
+            ExposedAxes = string.Join(",", AxisOptions.Where(a => a.IsSelected).Select(a => a.Name));
+        }
+        finally
+        {
+            _syncingAxes = false;
+        }
+    }
+
+    private void SyncAxisOptionsFromExposedAxes()
+    {
+        if (_syncingAxes)
+            return;
+
+        var selected = new HashSet<string>(
+            (ExposedAxes ?? string.Empty).Split([',', '，', ';', '；', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+            StringComparer.OrdinalIgnoreCase);
+
+        _syncingAxes = true;
+        try
+        {
+            foreach (var option in AxisOptions)
+                option.IsSelected = selected.Contains(option.Name);
+        }
+        finally
+        {
+            _syncingAxes = false;
+        }
     }
 
     /// <summary>设置里的开关一动就立刻生效（启用即启动，关闭即停止）。</summary>
@@ -240,6 +298,8 @@ internal sealed class ButtplugServerSettingsViewModel : Screen, IHandle<Settings
                     if (server.TryGetValue<bool>(nameof(RotateAsLinear), out var rotateAsLinear))
                         RotateAsLinear = rotateAsLinear;
                 }
+
+                SyncAxisOptionsFromExposedAxes();
             }
             finally
             {
@@ -253,4 +313,24 @@ internal sealed class ButtplugServerSettingsViewModel : Screen, IHandle<Settings
     }
 
     protected override void OnDeactivate() => Logger.Debug("Buttplug 设置页隐藏（服务器保持运行）");
+}
+
+internal sealed class ButtplugAxisOption : PropertyChangedBase
+{
+    private readonly Action _onChanged;
+
+    public string Name { get; }
+    public string FriendlyName { get; }
+    public string Label => string.IsNullOrWhiteSpace(FriendlyName) ? Name : $"{Name} {FriendlyName}";
+
+    public bool IsSelected { get; set; }
+
+    public ButtplugAxisOption(string name, string friendlyName, Action onChanged)
+    {
+        Name = name;
+        FriendlyName = friendlyName;
+        _onChanged = onChanged;
+    }
+
+    public void OnIsSelectedChanged() => _onChanged?.Invoke();
 }

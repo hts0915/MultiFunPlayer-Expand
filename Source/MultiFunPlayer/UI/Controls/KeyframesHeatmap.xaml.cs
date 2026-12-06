@@ -268,12 +268,71 @@ public sealed partial class KeyframesHeatmap : UserControl
     {
         base.OnMouseWheel(e);
 
-        _selectedAxisIndex = Math.Clamp(_selectedAxisIndex - Math.Sign(e.Delta), 0, DeviceAxis.All.Length - 1);
+        // 普通滚轮留给外层 ScrollViewer 上下滚动页面，不再误切预览轴导致单轴脚本切到空轴变黑。
+        // 如需在多轴脚本间切换热力图预览轴，按住 Ctrl + 滚轮，且只在"有脚本关键帧的轴"之间切换。
+        if (!Keyboard.Modifiers.HasFlag(ModifierKeys.Control) || Keyframes == null || Keyframes.Count == 0)
+            return;
+
+        var scriptedAxes = GetScriptedAxes();
+        if (scriptedAxes.Count <= 1)
+            return;
+
+        var currentPos = scriptedAxes.IndexOf(SelectedAxis);
+        var nextPos = currentPos < 0
+            ? 0
+            : Math.Clamp(currentPos - Math.Sign(e.Delta), 0, scriptedAxes.Count - 1);
+
+        var nextAxis = scriptedAxes[nextPos];
+        var nextIndex = DeviceAxis.All.IndexOf(nextAxis);
+        if (nextIndex < 0 || nextIndex == _selectedAxisIndex)
+            return;
+
+        _selectedAxisIndex = nextIndex;
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SelectedAxis)));
 
+        e.Handled = true;
         Refresh();
         if (ToolTipIsOpen)
             UpdateToolTipKeyframes();
+    }
+
+    private List<DeviceAxis> GetScriptedAxes()
+    {
+        var result = new List<DeviceAxis>();
+        if (Keyframes == null)
+            return result;
+
+        foreach (var axis in DeviceAxis.All)
+        {
+            if (Keyframes.TryGetValue(axis, out var keyframes) && keyframes is { Count: >= 2 })
+                result.Add(axis);
+        }
+
+        return result;
+    }
+
+    private void EnsureValidSelectedAxis()
+    {
+        if (Keyframes == null || DeviceAxis.All.Length == 0)
+            return;
+
+        if (_selectedAxisIndex >= 0 && _selectedAxisIndex < DeviceAxis.All.Length
+            && Keyframes.TryGetValue(DeviceAxis.All[_selectedAxisIndex], out var current)
+            && current is { Count: >= 2 })
+            return;
+
+        for (var i = 0; i < DeviceAxis.All.Length; i++)
+        {
+            if (Keyframes.TryGetValue(DeviceAxis.All[i], out var keyframes) && keyframes is { Count: >= 2 })
+            {
+                if (_selectedAxisIndex != i)
+                {
+                    _selectedAxisIndex = i;
+                    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SelectedAxis)));
+                }
+                return;
+            }
+        }
     }
 
     private void UpdateToolTip(bool open)
@@ -310,6 +369,8 @@ public sealed partial class KeyframesHeatmap : UserControl
 
         if (Keyframes == null || Keyframes.Count == 0 || !double.IsFinite(Duration) || Duration <= 0 || ActualWidth < 1 || ActualHeight < 1)
             return;
+
+        EnsureValidSelectedAxis();
 
         var buckets = _buckets.AsSpan(0, BucketCount);
 
@@ -398,40 +459,35 @@ public sealed partial class KeyframesHeatmap : UserControl
         void AddPointForBucket(int index, double value)
             => AddPoint(index / (BucketCount - 1d) * ActualWidth, MathUtils.Clamp01(!InvertY ? 1 - value : value) * ActualHeight);
 
+        // ShowRange=false 时 Polygon 已折叠（由圆角 Rectangle 绘制），这里无需填充整块矩形；
+        // ShowRange=true 但找不到有效关键帧时保持 Points 为空，避免把黑底热力图铺满整条波形。
         if (!ShowRange || !Keyframes.TryGetValue(SelectedAxis, out var keyframes) || keyframes == null || keyframes.Count < 2)
+            return;
+
+        var bucketSize = Duration / BucketCount;
+        for (int i = 0, j = 1; j < keyframes.Count; i = j++)
         {
-            AddPoint(0, 0);
-            AddPoint(ActualWidth, 0);
-            AddPoint(ActualWidth, ActualHeight);
-            AddPoint(0, ActualHeight);
-        }
-        else
-        {
-            var bucketSize = Duration / BucketCount;
-            for (int i = 0, j = 1; j < keyframes.Count; i = j++)
+            var prev = keyframes[i];
+            var next = keyframes[j];
+
+            var startBucket = (int)Math.Floor(prev.Position / bucketSize);
+            var endBucket = (int)Math.Floor(next.Position / bucketSize);
+            for (var index = startBucket; index < BucketCount && index <= endBucket; index++)
             {
-                var prev = keyframes[i];
-                var next = keyframes[j];
+                var positionFrom = Math.Max(index * bucketSize, prev.Position);
+                var positionTo = Math.Min((index + 1) * bucketSize, next.Position);
+                var valueFrom = MathUtils.Map(positionFrom, prev.Position, next.Position, prev.Value, next.Value);
+                var valueTo = MathUtils.Map(positionTo, prev.Position, next.Position, prev.Value, next.Value);
 
-                var startBucket = (int)Math.Floor(prev.Position / bucketSize);
-                var endBucket = (int)Math.Floor(next.Position / bucketSize);
-                for (var index = startBucket; index < BucketCount && index <= endBucket; index++)
-                {
-                    var positionFrom = Math.Max(index * bucketSize, prev.Position);
-                    var positionTo = Math.Min((index + 1) * bucketSize, next.Position);
-                    var valueFrom = MathUtils.Map(positionFrom, prev.Position, next.Position, prev.Value, next.Value);
-                    var valueTo = MathUtils.Map(positionTo, prev.Position, next.Position, prev.Value, next.Value);
-
-                    buckets[index].AddRange(valueFrom, valueTo);
-                }
+                buckets[index].AddRange(valueFrom, valueTo);
             }
-
-            for (var i = 0; i < BucketCount; i++)
-                AddPointForBucket(i, buckets[i].HasRange ? buckets[i].RangeMax : SelectedAxis.DefaultValue);
-
-            for (var i = BucketCount - 1; i >= 0; i--)
-                AddPointForBucket(i, buckets[i].HasRange ? buckets[i].RangeMin : SelectedAxis.DefaultValue);
         }
+
+        for (var i = 0; i < BucketCount; i++)
+            AddPointForBucket(i, buckets[i].HasRange ? buckets[i].RangeMax : SelectedAxis.DefaultValue);
+
+        for (var i = BucketCount - 1; i >= 0; i--)
+            AddPointForBucket(i, buckets[i].HasRange ? buckets[i].RangeMin : SelectedAxis.DefaultValue);
     }
 
     private struct HeatmapBucket

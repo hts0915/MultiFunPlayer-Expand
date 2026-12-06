@@ -196,41 +196,50 @@
             </controls:NonReloadingTabControl>
 
             <!-- Buttplug 服务器：让游戏 / Virt-A-Mate 这类支持 Buttplug 的外部软件驱动设备。
-                 开关和状态放在这里（连接设备的地方）一起管；端口、暴露的轴等详细设置在「设置 → Buttplug」 -->
+                 开关、状态与可展开详细设置全部收在这里，无需再去「设置」弹窗里找 -->
             <Border Margin="10 0 10 8"
-                    Padding="10 6 10 6"
                     Background="{DynamicResource MaterialDesignToolBarBackground}"
-                    CornerRadius="4">
-                <DockPanel LastChildFill="True">
-                    <CheckBox DockPanel.Dock="Left"
-                              VerticalAlignment="Center"
-                              Content="Buttplug 服务器"
-                              IsChecked="{Binding ButtplugServer.Enabled}"
-                              ToolTip="让支持 Buttplug 的外部软件（游戏、Virt-A-Mate 等）连接 ws://127.0.0.1:12345 来驱动设备。端口、设备名、暴露给客户端的轴等详细设置在「设置 → Buttplug」里；勾选即启动，取消即停止。"/>
-                    <Button DockPanel.Dock="Right"
-                            MinWidth="60"
-                            Margin="8 0 0 0"
-                            VerticalAlignment="Center"
-                            Style="{StaticResource MaterialDesignFlatButton}"
-                            Click="{s:Action OnRestartButtplugServer}"
-                            Content="重启"
-                            ToolTip="改了端口 / 暴露的轴之后点这里让服务器重新读设置"/>
-                    <TextBlock Margin="10 0 0 0"
-                               VerticalAlignment="Center"
-                               FontSize="12"
-                               Opacity="0.75"
-                               Text="{Binding ButtplugServer.StatusText, Mode=OneWay}"
-                               TextTrimming="CharacterEllipsis"
-                               ToolTip="{Binding ButtplugServer.ActuatorSummary, Mode=OneWay}"/>
-                </DockPanel>
+                    CornerRadius="4"
+                    ClipToBounds="True">
+                <Expander Style="{StaticResource MaterialDesignToolBarExpander}"
+                          Background="Transparent"
+                          IsExpanded="False">
+                    <Expander.Header>
+                        <DockPanel Margin="10 2 0 2" LastChildFill="True">
+                            <CheckBox DockPanel.Dock="Left"
+                                      VerticalAlignment="Center"
+                                      Content="Buttplug 服务器"
+                                      IsChecked="{Binding ButtplugServer.Enabled}"
+                                      ToolTip="让支持 Buttplug 的外部软件（游戏、Virt-A-Mate 等）连接 ws://127.0.0.1:12345 来驱动设备；点击右侧箭头展开详细设置。"/>
+                            <Button DockPanel.Dock="Right"
+                                    MinWidth="46"
+                                    Margin="4 0 0 0"
+                                    Padding="6 2"
+                                    VerticalAlignment="Center"
+                                    Style="{StaticResource MaterialDesignFlatButton}"
+                                    Click="{s:Action OnRestartButtplugServer}"
+                                    Content="重启"
+                                    ToolTip="改了端口 / 暴露的轴之后点这里让服务器重新读设置"/>
+                            <TextBlock Margin="8 0 0 0"
+                                       VerticalAlignment="Center"
+                                       FontSize="12"
+                                       Opacity="0.75"
+                                       Text="{Binding ButtplugServer.StatusText, Mode=OneWay}"
+                                       TextTrimming="CharacterEllipsis"
+                                       ToolTip="{Binding ButtplugServer.ActuatorSummary, Mode=OneWay}"/>
+                        </DockPanel>
+                    </Expander.Header>
+
+                    <ContentControl s:View.Model="{Binding ButtplugServer}"/>
+                </Expander>
             </Border>
 
-            <!-- AI 控制服务：提供本地 HTTP/WebSocket API 与 MCP 服务，AI 操作时边框、按钮图标与实时参数进度同步变化 -->
+            <!-- AI 控制服务：提供本地 HTTP/WebSocket API 与 MCP 服务，点右侧箭头展开详细配置；AI 操作时边框、按钮与进度条同步变化 -->
             <Border Margin="10 0 10 10"
-                    Padding="10 6 10 6"
                     Background="{DynamicResource MaterialDesignToolBarBackground}"
                     BorderThickness="1.5"
-                    CornerRadius="4">
+                    CornerRadius="4"
+                    ClipToBounds="True">
                 <Border.Style>
                     <Style TargetType="Border">
                         <Setter Property="BorderBrush" Value="Transparent"/>
@@ -245,135 +254,143 @@
                     </Style>
                 </Border.Style>
                 <StackPanel>
-                    <DockPanel LastChildFill="True">
-                        <CheckBox DockPanel.Dock="Left"
-                                  VerticalAlignment="Center"
-                                  Content="AI 控制服务"
-                                  IsChecked="{Binding AiControl.Enabled}"
-                                  ToolTip="启动本地 HTTP/WebSocket API 与 MCP 服务（默认 http://127.0.0.1:12346/mcp），让 DeepSeek Harness / Antigravity / Claude / Cursor / SillyTavern 等外部 AI 控制设备。详细设置在「设置 → AI 控制」。"/>
+                    <Expander Style="{StaticResource MaterialDesignToolBarExpander}"
+                              Background="Transparent"
+                              IsExpanded="False">
+                        <Expander.Header>
+                            <DockPanel Margin="10 2 0 2" LastChildFill="True">
+                                <CheckBox DockPanel.Dock="Left"
+                                          VerticalAlignment="Center"
+                                          Content="AI 控制服务"
+                                          IsChecked="{Binding AiControl.Enabled}"
+                                          ToolTip="启动本地 HTTP/WebSocket API 与 MCP 服务（默认 http://127.0.0.1:12346/mcp）；点击右侧箭头展开详细设置与一键复制 MCP 配置。"/>
 
-                        <Button DockPanel.Dock="Right"
-                                MinWidth="46"
-                                Margin="4 0 0 0"
-                                Padding="6 2"
-                                VerticalAlignment="Center"
-                                Style="{StaticResource MaterialDesignFlatButton}"
-                                Click="{s:Action OnRestartAiControlServer}"
-                                Content="重启"
-                                ToolTip="修改端口后点这里重启 AI 控制服务"/>
+                                <Button DockPanel.Dock="Right"
+                                        MinWidth="46"
+                                        Margin="2 0 0 0"
+                                        Padding="6 2"
+                                        VerticalAlignment="Center"
+                                        Style="{StaticResource MaterialDesignFlatButton}"
+                                        Click="{s:Action OnRestartAiControlServer}"
+                                        Content="重启"
+                                        ToolTip="修改端口后点这里重启 AI 控制服务"/>
 
-                        <!-- 停止 AI 按钮：运行中亮红 -->
-                        <Button DockPanel.Dock="Right"
-                                Width="30"
-                                Height="28"
-                                Margin="4 0 0 0"
-                                Padding="0"
-                                VerticalAlignment="Center"
-                                Style="{StaticResource MaterialDesignFlatButton}"
-                                Click="{s:Action OnStopAiControlMotion}"
-                                IsEnabled="{Binding AiControl.IsMotionActive}"
-                                ToolTip="停止 AI 控制并交还控制权（快捷键 AiControl::Stop）">
-                            <material:PackIcon Width="18" Height="18" Kind="Stop">
-                                <material:PackIcon.Style>
-                                    <Style TargetType="material:PackIcon">
-                                        <Setter Property="Foreground" Value="{DynamicResource MaterialDesignBody}"/>
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding AiControl.IsMotionActive}" Value="True">
-                                                <Setter Property="Foreground" Value="#E53935"/>
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </material:PackIcon.Style>
-                            </material:PackIcon>
-                        </Button>
+                                <!-- 停止 AI 按钮：运行中亮红 -->
+                                <Button DockPanel.Dock="Right"
+                                        Width="28"
+                                        Height="28"
+                                        Margin="2 0 0 0"
+                                        Padding="0"
+                                        VerticalAlignment="Center"
+                                        Style="{StaticResource MaterialDesignFlatButton}"
+                                        Click="{s:Action OnStopAiControlMotion}"
+                                        IsEnabled="{Binding AiControl.IsMotionActive}"
+                                        ToolTip="停止 AI 控制并交还控制权（快捷键 AiControl::Stop）">
+                                    <material:PackIcon Width="18" Height="18" Kind="Stop">
+                                        <material:PackIcon.Style>
+                                            <Style TargetType="material:PackIcon">
+                                                <Setter Property="Foreground" Value="{DynamicResource MaterialDesignBody}"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding AiControl.IsMotionActive}" Value="True">
+                                                        <Setter Property="Foreground" Value="#E53935"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </material:PackIcon.Style>
+                                    </material:PackIcon>
+                                </Button>
 
-                        <!-- 下一阶段按钮：多阶段编排时亮起 -->
-                        <Button DockPanel.Dock="Right"
-                                Width="30"
-                                Height="28"
-                                Margin="2 0 0 0"
-                                Padding="0"
-                                VerticalAlignment="Center"
-                                Style="{StaticResource MaterialDesignFlatButton}"
-                                Click="{s:Action OnSkipAiControlStage}"
-                                IsEnabled="{Binding AiControl.HasMultipleStages}"
-                                Visibility="{Binding AiControl.HasMultipleStages, Converter={StaticResource BooleanToVisibilityConverter}}"
-                                ToolTip="跳到 AI 编排的下一阶段">
-                            <material:PackIcon Width="18"
-                                               Height="18"
-                                               Foreground="{DynamicResource PrimaryHueMidBrush}"
-                                               Kind="SkipNext"/>
-                        </Button>
+                                <!-- 下一阶段按钮：多阶段编排时亮起 -->
+                                <Button DockPanel.Dock="Right"
+                                        Width="28"
+                                        Height="28"
+                                        Margin="2 0 0 0"
+                                        Padding="0"
+                                        VerticalAlignment="Center"
+                                        Style="{StaticResource MaterialDesignFlatButton}"
+                                        Click="{s:Action OnSkipAiControlStage}"
+                                        IsEnabled="{Binding AiControl.HasMultipleStages}"
+                                        Visibility="{Binding AiControl.HasMultipleStages, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                        ToolTip="跳到 AI 编排的下一阶段">
+                                    <material:PackIcon Width="18"
+                                                       Height="18"
+                                                       Foreground="{DynamicResource PrimaryHueMidBrush}"
+                                                       Kind="SkipNext"/>
+                                </Button>
 
-                        <!-- 暂停 / 恢复切换按钮：AI 运行时显示橙色暂停图标，暂停时自动切换为绿色播放图标 -->
-                        <Button DockPanel.Dock="Right"
-                                Width="30"
-                                Height="28"
-                                Margin="6 0 0 0"
-                                Padding="0"
-                                VerticalAlignment="Center"
-                                Click="{s:Action OnTogglePauseAiControlMotion}"
-                                IsEnabled="{Binding AiControl.IsMotionActive}">
-                            <Button.Style>
-                                <Style BasedOn="{StaticResource MaterialDesignFlatButton}" TargetType="Button">
-                                    <Setter Property="ToolTip" Value="暂停 AI 动作"/>
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding AiControl.IsMotionPaused}" Value="True">
-                                            <Setter Property="ToolTip" Value="恢复 AI 动作"/>
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </Button.Style>
-                            <material:PackIcon Width="18" Height="18">
-                                <material:PackIcon.Style>
-                                    <Style TargetType="material:PackIcon">
-                                        <Setter Property="Kind" Value="Pause"/>
-                                        <Setter Property="Foreground" Value="{DynamicResource MaterialDesignBody}"/>
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding AiControl.IsMotionActive}" Value="True">
-                                                <Setter Property="Foreground" Value="#FB8C00"/>
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding AiControl.IsMotionPaused}" Value="True">
-                                                <Setter Property="Kind" Value="Play"/>
-                                                <Setter Property="Foreground" Value="#43A047"/>
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </material:PackIcon.Style>
-                            </material:PackIcon>
-                        </Button>
+                                <!-- 暂停 / 恢复切换按钮：AI 运行时显示橙色暂停图标，暂停时自动切换为绿色播放图标 -->
+                                <Button DockPanel.Dock="Right"
+                                        Width="28"
+                                        Height="28"
+                                        Margin="4 0 0 0"
+                                        Padding="0"
+                                        VerticalAlignment="Center"
+                                        Click="{s:Action OnTogglePauseAiControlMotion}"
+                                        IsEnabled="{Binding AiControl.IsMotionActive}">
+                                    <Button.Style>
+                                        <Style BasedOn="{StaticResource MaterialDesignFlatButton}" TargetType="Button">
+                                            <Setter Property="ToolTip" Value="暂停 AI 动作"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding AiControl.IsMotionPaused}" Value="True">
+                                                    <Setter Property="ToolTip" Value="恢复 AI 动作"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                    <material:PackIcon Width="18" Height="18">
+                                        <material:PackIcon.Style>
+                                            <Style TargetType="material:PackIcon">
+                                                <Setter Property="Kind" Value="Pause"/>
+                                                <Setter Property="Foreground" Value="{DynamicResource MaterialDesignBody}"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding AiControl.IsMotionActive}" Value="True">
+                                                        <Setter Property="Foreground" Value="#FB8C00"/>
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding AiControl.IsMotionPaused}" Value="True">
+                                                        <Setter Property="Kind" Value="Play"/>
+                                                        <Setter Property="Foreground" Value="#43A047"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </material:PackIcon.Style>
+                                    </material:PackIcon>
+                                </Button>
 
-                        <!-- 状态指示圆点 + 简报文字 -->
-                        <StackPanel Margin="8 0 0 0" VerticalAlignment="Center" Orientation="Horizontal">
-                            <Ellipse Width="8"
-                                     Height="8"
-                                     Margin="0 0 6 0"
-                                     VerticalAlignment="Center">
-                                <Ellipse.Style>
-                                    <Style TargetType="Ellipse">
-                                        <Setter Property="Fill" Value="#9E9E9E"/>
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding AiControl.IsMotionActive}" Value="True">
-                                                <Setter Property="Fill" Value="#43A047"/>
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding AiControl.IsMotionPaused}" Value="True">
-                                                <Setter Property="Fill" Value="#FB8C00"/>
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Ellipse.Style>
-                            </Ellipse>
-                            <TextBlock VerticalAlignment="Center"
-                                       FontSize="12"
-                                       Opacity="0.85"
-                                       Text="{Binding AiControl.CompactStatusText, Mode=OneWay}"
-                                       TextTrimming="CharacterEllipsis"
-                                       ToolTip="{Binding AiControl.LastCommand, Mode=OneWay}"/>
-                        </StackPanel>
-                    </DockPanel>
+                                <!-- 状态指示圆点 + 简报文字 -->
+                                <StackPanel Margin="8 0 0 0" VerticalAlignment="Center" Orientation="Horizontal">
+                                    <Ellipse Width="8"
+                                             Height="8"
+                                             Margin="0 0 6 0"
+                                             VerticalAlignment="Center">
+                                        <Ellipse.Style>
+                                            <Style TargetType="Ellipse">
+                                                <Setter Property="Fill" Value="#9E9E9E"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding AiControl.IsMotionActive}" Value="True">
+                                                        <Setter Property="Fill" Value="#43A047"/>
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding AiControl.IsMotionPaused}" Value="True">
+                                                        <Setter Property="Fill" Value="#FB8C00"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Ellipse.Style>
+                                    </Ellipse>
+                                    <TextBlock VerticalAlignment="Center"
+                                               FontSize="12"
+                                               Opacity="0.85"
+                                               Text="{Binding AiControl.CompactStatusText, Mode=OneWay}"
+                                               TextTrimming="CharacterEllipsis"
+                                               ToolTip="{Binding AiControl.LastCommand, Mode=OneWay}"/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Expander.Header>
 
-                    <!-- AI 运行中自动展开的实时遥测行：模式徽章、BPM、强度条、阶段倒计时与进度条 -->
-                    <StackPanel Margin="0 6 0 2"
+                        <ContentControl s:View.Model="{Binding AiControl}"/>
+                    </Expander>
+
+                    <!-- AI 运行中自动显示的实时遥测行（即使折叠设置也始终可见） -->
+                    <StackPanel Margin="10 0 10 8"
                                 Visibility="{Binding AiControl.IsMotionActive, Converter={StaticResource BooleanToVisibilityConverter}}">
                         <DockPanel LastChildFill="True">
                             <Border DockPanel.Dock="Left"

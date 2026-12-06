@@ -2,6 +2,7 @@ using MultiFunPlayer.UI.Controls.ViewModels;
 using NLog;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using System.Collections.Concurrent;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
@@ -30,10 +31,12 @@ internal sealed class ButtplugServer : IDisposable
     private readonly IButtplugAxisSink _bridge;
     private readonly List<TcpListener> _listeners = [];
     private readonly List<Task> _acceptTasks = [];
+    private readonly ConcurrentDictionary<Guid, ClientConnection> _clients = new();
 
     private CancellationTokenSource _cancellationSource;
     private Timer _idleTimer;
     private ButtplugServerOptions _options;
+    private int _boundPort = ButtplugProtocol.DefaultPort;
     private long _lastCommandTick;
     private int _clientCount;
     private bool _loggedSilence;
@@ -47,7 +50,7 @@ internal sealed class ButtplugServer : IDisposable
     public event Action ClientReleasedControl;
 
     public bool IsRunning { get; private set; }
-    public int Port => _options?.Port ?? ButtplugProtocol.DefaultPort;
+    public int Port => IsRunning ? _boundPort : (_options?.Port ?? ButtplugProtocol.DefaultPort);
     public string ListenAddress => $"ws://127.0.0.1:{Port}";
     public int ClientCount => Volatile.Read(ref _clientCount);
     public string LastCommand { get; private set; }
@@ -71,26 +74,31 @@ internal sealed class ButtplugServer : IDisposable
             // 同时监听 IPv4 与 IPv6 环回：老游戏连 "localhost" 时可能解析到 ::1，
             // 只监听 127.0.0.1 的话会直接连不上
             var started = 0;
+            var actualPort = options.Port;
             var lastError = default(Exception);
             foreach (var address in new[] { IPAddress.Loopback, IPAddress.IPv6Loopback })
             {
                 try
                 {
-                    var listener = new TcpListener(address, options.Port);
+                    var listener = new TcpListener(address, actualPort);
                     listener.Start();
+                    if (started == 0 && listener.LocalEndpoint is IPEndPoint ep)
+                        actualPort = ep.Port;
+
                     _listeners.Add(listener);
                     started++;
                 }
                 catch (Exception e)
                 {
                     lastError = e;
-                    Logger.Warn(e, "Buttplug 服务器无法监听 {0}:{1}", address, options.Port);
+                    Logger.Warn(e, "Buttplug 服务器无法监听 {0}:{1}", address, actualPort);
                 }
             }
 
             if (started == 0)
                 throw lastError ?? new IOException("无法监听环回地址");
 
+            _boundPort = actualPort;
             _lastCommandTick = Environment.TickCount64;
             // 250 毫秒一拍：既要判断"自己的脚本刚开始播放"，也要做（可选的）空闲交还
             _idleTimer = new Timer(OnIdleTimer, null, 250, 250);
@@ -102,7 +110,7 @@ internal sealed class ButtplugServer : IDisposable
                 _acceptTasks.Add(Task.Run(() => AcceptLoopAsync(listener, _cancellationSource.Token)));
 
             Logger.Info("Buttplug 服务器已启动 [{0}]（监听 127.0.0.1 与 ::1）[设备名: {1}, 暴露轴: {2}]",
-                ListenAddress, _bridge.DeviceName, string.Join("、", _bridge.Actuators.Select(a => a.Axis.Name)));
+                ListenAddress, _bridge.DeviceName, string.Join("、", _bridge.Actuators.Select(a => a.Axis?.Name ?? $"#{a.Index}")));
         }
         catch (Exception e)
         {
@@ -143,6 +151,91 @@ internal sealed class ButtplugServer : IDisposable
         RaiseStatus();
     }
 
+    /// <summary>
+    /// 热更新非端口配置（不断开已连接的客户端）：
+    /// <list type="bullet">
+    ///   <item>自动接管 / 空闲交还秒数：立即对下一条指令与定时器生效；</item>
+    ///   <item>暴露轴 / R 轴暴露方式 / 设备名 / 强制兼容形态：立即更新执行器映射，并向已连客户端推送 DeviceRemoved → DeviceAdded 热插拔刷新。</item>
+    /// </list>
+    /// </summary>
+    public void UpdateOptions(ButtplugServerOptions options)
+    {
+        if (options == null)
+            return;
+
+        var previous = _options;
+        _options = options;
+        _bridge.Configure(options);
+
+        var deviceTopologyChanged = previous == null
+            || !string.Equals(previous.DeviceName, options.DeviceName, StringComparison.Ordinal)
+            || previous.RotateAsLinear != options.RotateAsLinear
+            || previous.ForceCompat != options.ForceCompat
+            || !previous.ExposedAxes.SequenceEqual(options.ExposedAxes, StringComparer.OrdinalIgnoreCase);
+
+        if (IsRunning)
+        {
+            Logger.Info("Buttplug 配置已热更新（无需重启）[暴露轴: {0}, 自动接管: {1}, 空闲交还: {2}s]",
+                _bridge.Actuators.Count == 0 ? "（无）" : string.Join("、", _bridge.Actuators.Select(a => a.Axis?.Name ?? $"#{a.Index}")),
+                options.AutoTakeover, options.IdleRestoreSeconds);
+
+            if (deviceTopologyChanged && !_clients.IsEmpty)
+                BroadcastDeviceRefresh(options);
+        }
+
+        RaiseStatus();
+    }
+
+    private void BroadcastDeviceRefresh(ButtplugServerOptions options)
+    {
+        var token = _cancellationSource?.Token ?? CancellationToken.None;
+        foreach (var (_, connection) in _clients)
+        {
+            connection.Compat = options.ForceCompat || ButtplugProtocol.IsCompatClient(connection.Name);
+
+            // IntifaceExact 老客户端对非请求触发的 DeviceAdded 零容忍，跳过主动推送以免它断连
+            if (connection.IntifaceExact || connection.Socket is not { State: WebSocketState.Open })
+                continue;
+
+            var frames = Serialize(
+            [
+                ButtplugProtocol.DeviceRemoved(0),
+                ButtplugProtocol.DeviceAdded(DeviceNameFor(connection), _bridge.Actuators, connection.MessageVersion, connection.Compat, connection.IntifaceExact),
+            ]);
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    foreach (var frame in frames)
+                        await SendFrameAsync(connection, frame, token);
+                }
+                catch (Exception e)
+                {
+                    Logger.Debug(e, "Buttplug 热更新推送设备刷新失败 [{0}]", DescribeClient(connection));
+                }
+            });
+        }
+    }
+
+    private static async Task SendFrameAsync(ClientConnection connection, string message, CancellationToken token)
+    {
+        var socket = connection.Socket;
+        if (socket is not { State: WebSocketState.Open })
+            return;
+
+        await connection.SendLock.WaitAsync(token);
+        try
+        {
+            if (socket.State == WebSocketState.Open)
+                await socket.SendAsync(Encoding.UTF8.GetBytes(message), WebSocketMessageType.Text, true, token);
+        }
+        finally
+        {
+            connection.SendLock.Release();
+        }
+    }
+
     private async Task AcceptLoopAsync(TcpListener listener, CancellationToken token)
     {
         while (!token.IsCancellationRequested)
@@ -169,6 +262,7 @@ internal sealed class ButtplugServer : IDisposable
     private async Task HandleClientAsync(TcpClient client, CancellationToken token)
     {
         var remote = client.Client.RemoteEndPoint?.ToString() ?? "?";
+        var clientId = Guid.NewGuid();
         var connection = new ClientConnection { Remote = remote };
         WebSocket socket = null;
 
@@ -189,6 +283,7 @@ internal sealed class ButtplugServer : IDisposable
             // 我们不需要它来做保活：客户端有指令就说明活着，没指令有（可选的）空闲交还兜底。
             socket = WebSocket.CreateFromStream(stream, isServer: true, subProtocol: null, keepAliveInterval: Timeout.InfiniteTimeSpan);
             connection.Socket = socket;
+            _clients[clientId] = connection;
 
             Interlocked.Increment(ref _clientCount);
             Logger.Info("Buttplug 客户端已连接 [{0}]，当前 {1} 个", remote, ClientCount);
@@ -214,7 +309,7 @@ internal sealed class ButtplugServer : IDisposable
                 pending.Clear();
 
                 foreach (var message in Dispatch(payload, connection))
-                    await socket.SendAsync(Encoding.UTF8.GetBytes(message), WebSocketMessageType.Text, true, token);
+                    await SendFrameAsync(connection, message, token);
             }
         }
         catch (OperationCanceledException) { }
@@ -229,10 +324,12 @@ internal sealed class ButtplugServer : IDisposable
         }
         finally
         {
+            _clients.TryRemove(clientId, out _);
             try { if (socket != null) await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, null, CancellationToken.None); }
             catch { }
 
             socket?.Dispose();
+            connection.SendLock.Dispose();
             client.Dispose();
 
             Interlocked.Decrement(ref _clientCount);
@@ -783,6 +880,7 @@ internal sealed class ButtplugServer : IDisposable
     private sealed class ClientConnection    {
         public string Remote { get; init; }
         public WebSocket Socket { get; set; }
+        public SemaphoreSlim SendLock { get; } = new(1, 1);
         public int MessageVersion { get; set; } = ButtplugProtocol.MessageVersion;
         public string Name { get; set; }
         public bool Compat { get; set; }

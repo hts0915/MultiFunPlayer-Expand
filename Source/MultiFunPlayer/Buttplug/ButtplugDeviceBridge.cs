@@ -42,6 +42,7 @@ internal sealed class ButtplugDeviceBridge(ScriptViewModel script) : IButtplugAx
     private static Logger Logger { get; } = LogManager.GetCurrentClassLogger();
 
     private readonly ScriptViewModel _script = script;
+    private readonly object _takeoverLock = new();
     private readonly Dictionary<DeviceAxis, AxisBypassState> _takenOver = [];
     private readonly Dictionary<DeviceAxis, double> _rotateDirection = [];
 
@@ -53,7 +54,7 @@ internal sealed class ButtplugDeviceBridge(ScriptViewModel script) : IButtplugAx
 
     public string DeviceName { get; private set; } = "OSR";
     public IReadOnlyList<ButtplugActuator> Actuators { get; private set; } = [];
-    public bool HasTakenOverAxes => _takenOver.Count > 0;
+    public bool HasTakenOverAxes { get { lock (_takeoverLock) return _takenOver.Count > 0; } }
 
     /// <summary>配置里写了、但没能暴露出去的轴名（通常是没在「设置 → 设备」里启用）。</summary>
     public IReadOnlyList<string> SkippedAxes { get; private set; } = [];
@@ -101,6 +102,19 @@ internal sealed class ButtplugDeviceBridge(ScriptViewModel script) : IButtplugAx
 
         Actuators = actuators;
         SkippedAxes = skipped;
+
+        // 热更新保护：若关闭了自动接管，立即归还所有已接管轴；
+        // 若取消勾选了某些轴，仅把被移除的那几个轴归还，保留其余仍在暴露中的轴不受打断。
+        if (!_autoTakeover)
+        {
+            ReleaseAll();
+        }
+        else
+        {
+            var exposedSet = actuators.Select(a => a.Axis).ToHashSet();
+            ReleaseAxesExcept(exposedSet);
+        }
+
         Logger.Info("Buttplug 服务器暴露的轴：{0}",
             actuators.Count == 0 ? "（无）" : string.Join("、", actuators.Select(a => $"{a.Axis.Name}={a.Kind}#{a.Index}")));
 
@@ -188,57 +202,87 @@ internal sealed class ButtplugDeviceBridge(ScriptViewModel script) : IButtplugAx
 
     private void TakeOver(DeviceAxis axis)
     {
-        if (!_autoTakeover || _takenOver.ContainsKey(axis))
-            return;
-
-        // 本程序自己的脚本正在播时不让外部抢：否则两边每 200 毫秒互相盖一次，
-        // 设备会来回跳。脚本停了之后，外部下一条指令自然就能接管。
-        if (OwnPlaybackActive)
+        lock (_takeoverLock)
         {
-            if (!_warnedPlaybackPriority)
+            if (!_autoTakeover || _takenOver.ContainsKey(axis))
+                return;
+
+            // 本程序自己的脚本正在播时不让外部抢：否则两边每 200 毫秒互相盖一次，
+            // 设备会来回跳。脚本停了之后，外部下一条指令自然就能接管。
+            if (OwnPlaybackActive)
             {
-                _warnedPlaybackPriority = true;
-                Logger.Info("本程序的脚本正在播放，外部软件的指令暂不接管设备（脚本停止后自动恢复）");
+                if (!_warnedPlaybackPriority)
+                {
+                    _warnedPlaybackPriority = true;
+                    Logger.Info("本程序的脚本正在播放，外部软件的指令暂不接管设备（脚本停止后自动恢复）");
+                }
+
+                return;
             }
 
-            return;
+            _warnedPlaybackPriority = false;
+
+            var settings = _script.AxisSettings[axis];
+            _takenOver[axis] = new AxisBypassState(settings.BypassScript, settings.BypassMotionProvider, settings.AutoHomeEnabled);
+
+            // 脚本和运动提供器都让开，保证外部指令是唯一来源（否则运动提供器会把值盖回去）；
+            // 自动归位也必须一起压住：外部软件一旦有几秒不发指令，轴就"空闲"了，
+            // 归位会把轴拉回默认值（例如 0.5），表现就是设备自己跑回去/不再响应外部控制。
+            settings.BypassScript = true;
+            settings.BypassMotionProvider = true;
+            settings.AutoHomeEnabled = false;
+
+            Logger.Info("Buttplug 接管轴 {0}（暂时绕过脚本、运动提供器与自动归位）", axis);
         }
+    }
 
-        _warnedPlaybackPriority = false;
+    /// <summary>热更新取消勾选某些轴时，仅把不再暴露的轴交还给脚本 / 运动提供器。</summary>
+    private void ReleaseAxesExcept(HashSet<DeviceAxis> keepExposed)
+    {
+        lock (_takeoverLock)
+        {
+            var removed = _takenOver.Keys.Where(a => !keepExposed.Contains(a)).ToList();
+            if (removed.Count == 0)
+                return;
 
-        var settings = _script.AxisSettings[axis];
-        _takenOver[axis] = new AxisBypassState(settings.BypassScript, settings.BypassMotionProvider, settings.AutoHomeEnabled);
+            foreach (var axis in removed)
+            {
+                var original = _takenOver[axis];
+                RestoreAxis(axis, original);
+                _takenOver.Remove(axis);
+            }
 
-        // 脚本和运动提供器都让开，保证外部指令是唯一来源（否则运动提供器会把值盖回去）；
-        // 自动归位也必须一起压住：外部软件一旦有几秒不发指令，轴就"空闲"了，
-        // 归位会把轴拉回默认值（例如 0.5），表现就是设备自己跑回去/不再响应外部控制。
-        settings.BypassScript = true;
-        settings.BypassMotionProvider = true;
-        settings.AutoHomeEnabled = false;
-
-        Logger.Info("Buttplug 接管轴 {0}（暂时绕过脚本、运动提供器与自动归位）", axis);
+            Logger.Info("Buttplug 热更新已交还移除的轴：{0}", string.Join("、", removed.Select(a => a.Name)));
+        }
     }
 
     /// <summary>把控制权交还给脚本 / 运动提供器。</summary>
-    public void ReleaseAll()    {
-        if (_takenOver.Count == 0)
-            return;
-
-        foreach (var (axis, original) in _takenOver)
+    public void ReleaseAll()
+    {
+        lock (_takeoverLock)
         {
-            var settings = _script.AxisSettings[axis];
-            settings.BypassScript = original.BypassScript;
-            settings.BypassMotionProvider = original.BypassMotionProvider;
-            settings.AutoHomeEnabled = original.AutoHomeEnabled;
+            if (_takenOver.Count == 0)
+                return;
 
-            // 清掉外部过渡，让脚本 / 运动提供器立刻接手
-            var state = _script.AxisStates[axis];
-            using (state.BeginUpdateScope())
-                state.ExternalTransition.Reset();
+            foreach (var (axis, original) in _takenOver)
+                RestoreAxis(axis, original);
+
+            Logger.Info("Buttplug 已交还控制权：{0}", string.Join("、", _takenOver.Keys.Select(a => a.Name)));
+            _takenOver.Clear();
         }
+    }
 
-        Logger.Info("Buttplug 已交还控制权：{0}", string.Join("、", _takenOver.Keys.Select(a => a.Name)));
-        _takenOver.Clear();
+    private void RestoreAxis(DeviceAxis axis, AxisBypassState original)
+    {
+        var settings = _script.AxisSettings[axis];
+        settings.BypassScript = original.BypassScript;
+        settings.BypassMotionProvider = original.BypassMotionProvider;
+        settings.AutoHomeEnabled = original.AutoHomeEnabled;
+
+        // 清掉外部过渡，让脚本 / 运动提供器立刻接手
+        var state = _script.AxisStates[axis];
+        using (state.BeginUpdateScope())
+            state.ExternalTransition.Reset();
     }
 
     private bool _playbackActive;

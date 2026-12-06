@@ -134,6 +134,12 @@ internal sealed class OutputTargetViewModel : Conductor<IOutputTarget>.Collectio
     protected override void OnViewLoaded()
     {
         base.OnViewLoaded();
+        EnsureStarted();
+    }
+
+    /// <summary>确保输出目标自动扫描与启动自动连接立刻运行（分页布局下第 2 页初始隐藏时也不耽误自动连设备）。</summary>
+    internal void EnsureStarted()
+    {
         _task ??= Task.Run(() => ScanAsync(_cancellationSource.Token));
         _startupConnectTask ??= Task.Run(() => StartupConnectAsync(_cancellationSource.Token));
     }

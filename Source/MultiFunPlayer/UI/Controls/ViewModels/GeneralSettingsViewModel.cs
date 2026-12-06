@@ -20,6 +20,16 @@ internal enum ErrorDisplayType
     Snackbar
 }
 
+internal enum AppLayoutMode
+{
+    [Description("横向三栏（并排三页）")]
+    Horizontal,
+    [Description("分页（三页切换）")]
+    Paged,
+    [Description("纵向（单列）")]
+    Vertical
+}
+
 internal sealed class GeneralSettingsViewModel : Screen, IHandle<SettingsMessage>, IHandle<WindowCreatedMessage>
 {
     private static Logger Logger { get; } = LogManager.GetCurrentClassLogger();
@@ -35,7 +45,7 @@ internal sealed class GeneralSettingsViewModel : Screen, IHandle<SettingsMessage
     public bool AllowWindowResize { get; set; } = true;
     public bool AlwaysOnTop { get; set; } = false;
     public ErrorDisplayType ErrorDisplayType { get; set; } = ErrorDisplayType.Snackbar;
-    public Orientation AppOrientation { get; set; } = Orientation.Vertical;
+    public AppLayoutMode AppLayoutMode { get; set; } = AppLayoutMode.Horizontal;
     public bool RememberWindowLocation { get; set; } = false;
 
     public GeneralSettingsViewModel(INewtonsoftJsonLoggerManager newtonsoftLoggerManager, IStyletLoggerManager styletLoggerManager, IEventAggregator eventAggregator)
@@ -80,17 +90,22 @@ internal sealed class GeneralSettingsViewModel : Screen, IHandle<SettingsMessage
         }
 
         // 宽度上限是否锁死取决于本开关，必须跟着刷新
-        OnAppOrientationChanged();
+        OnAppLayoutModeChanged();
     }
 
-    public void OnAppOrientationChanged()
+    public void OnAppLayoutModeChanged()
     {
         var window = Application.Current.MainWindow;
         if (window == null)
             return;
 
-        var defaultWidth = AppOrientation == Orientation.Horizontal ? 1200d : 600d;
-        window.MinWidth = defaultWidth;
+        var isHorizontal = AppLayoutMode == AppLayoutMode.Horizontal;
+        var workAreaWidth = SystemParameters.WorkArea.Width;
+        var minWidth = isHorizontal ? Math.Min(1140d, Math.Max(900d, workAreaWidth - 20d)) : 600d;
+        var defaultWidth = isHorizontal
+            ? Math.Min(1560d, Math.Max(minWidth, workAreaWidth - 60d))
+            : 620d;
+        window.MinWidth = minWidth;
 
         if (AllowWindowResize)
         {
@@ -99,7 +114,9 @@ internal sealed class GeneralSettingsViewModel : Screen, IHandle<SettingsMessage
             // 这里必须用 ClearValue/SetCurrentValue 而不是直接赋值，直接赋值会破坏
             // RootView.xaml 中 Width="{Binding WindowWidth}" 的绑定。
             window.ClearValue(Window.MaxWidthProperty);
-            if (window.ActualWidth < defaultWidth)
+            if (isHorizontal && window.ActualWidth < defaultWidth - 100)
+                window.SetCurrentValue(Window.WidthProperty, defaultWidth);
+            else if (!isHorizontal && window.ActualWidth > 950)
                 window.SetCurrentValue(Window.WidthProperty, defaultWidth);
         }
         else
@@ -138,7 +155,8 @@ internal sealed class GeneralSettingsViewModel : Screen, IHandle<SettingsMessage
             settings[nameof(EnableUILogging)] = EnableUILogging;
             settings[nameof(EnableJsonLogging)] = EnableJsonLogging;
             settings[nameof(AllowWindowResize)] = AllowWindowResize;
-            settings[nameof(AppOrientation)] = JToken.FromObject(AppOrientation);
+            settings[nameof(AppLayoutMode)] = JToken.FromObject(AppLayoutMode);
+            settings["AppOrientation"] = JToken.FromObject(AppLayoutMode == AppLayoutMode.Horizontal ? Orientation.Horizontal : Orientation.Vertical);
             settings[nameof(RememberWindowLocation)] = RememberWindowLocation;
         }
         else if (message.Action == SettingsAction.Loading)
@@ -155,8 +173,10 @@ internal sealed class GeneralSettingsViewModel : Screen, IHandle<SettingsMessage
                 EnableJsonLogging = enableJsonLogging;
             if (message.Settings.TryGetValue<bool>(nameof(AllowWindowResize), out var allowWindowResize))
                 AllowWindowResize = allowWindowResize;
-            if (settings.TryGetValue<Orientation>(nameof(AppOrientation), out var appOrientation))
-                AppOrientation = appOrientation;
+            if (settings.TryGetValue<AppLayoutMode>(nameof(AppLayoutMode), out var appLayoutMode))
+                AppLayoutMode = appLayoutMode;
+            else
+                AppLayoutMode = AppLayoutMode.Horizontal;
             if (settings.TryGetValue<bool>(nameof(RememberWindowLocation), out var rememberWindowLocation))
                 RememberWindowLocation = rememberWindowLocation;
         }
@@ -166,6 +186,6 @@ internal sealed class GeneralSettingsViewModel : Screen, IHandle<SettingsMessage
     {
         OnAlwaysOnTopChanged();
         OnAllowWindowResizeChanged();
-        OnAppOrientationChanged();
+        OnAppLayoutModeChanged();
     }
 }

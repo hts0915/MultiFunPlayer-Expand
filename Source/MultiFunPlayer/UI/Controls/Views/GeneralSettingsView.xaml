@@ -51,8 +51,14 @@
                            Text="窗口布局："/>
 
                 <ComboBox DockPanel.Dock="Left"
-                          ItemsSource="{Binding Source={ui:EnumBindingSource {x:Type Orientation}}}"
-                          SelectedItem="{Binding AppOrientation}"/>
+                          ItemsSource="{Binding Source={ui:EnumBindingSource {x:Type vm:AppLayoutMode}}}"
+                          SelectedItem="{Binding AppLayoutMode}">
+                    <ComboBox.ItemTemplate>
+                        <DataTemplate>
+                            <TextBlock Text="{Binding Converter={StaticResource DescriptionConverter}}"/>
+                        </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                </ComboBox>
             </DockPanel>
 
             <DockPanel DockPanel.Dock="Top" LastChildFill="False">

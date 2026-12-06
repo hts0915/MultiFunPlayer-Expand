@@ -4,208 +4,106 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:s="https://github.com/canton7/Stylet"
-             d:DesignHeight="450"
-             d:DesignWidth="800"
+             d:DesignHeight="420"
+             d:DesignWidth="400"
              x:ClassModifier="internal"
              mc:Ignorable="d">
-    <Grid Margin="20">
-        <StackPanel>
-            <DockPanel Margin="0 0 0 8" LastChildFill="False">
-                <TextBlock DockPanel.Dock="Left"
-                           MinWidth="150"
-                           VerticalAlignment="Center"
-                           Text="启用 Buttplug 服务器："/>
+    <StackPanel Margin="12 10 12 12">
+        <Grid Margin="0 0 0 8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="125"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
 
-                <CheckBox DockPanel.Dock="Left"
-                          VerticalAlignment="Center"
-                          IsChecked="{Binding Enabled}"/>
+            <TextBlock Grid.Row="0" Grid.Column="0" Margin="0 0 8 6" VerticalAlignment="Center" Text="监听端口："/>
+            <StackPanel Grid.Row="0" Grid.Column="1" Margin="0 0 0 6" Orientation="Horizontal">
+                <TextBox Width="80" VerticalAlignment="Center" Text="{Binding Port}"/>
+                <TextBlock Margin="8 0 0 0" VerticalAlignment="Center" FontSize="11" Opacity="0.7" Text="默认 12345"/>
+            </StackPanel>
 
-                <Button DockPanel.Dock="Left"
-                        MinWidth="60"
-                        Margin="10 0 0 0"
-                        Style="{StaticResource MaterialDesignFlatButton}"
-                        Click="{s:Action OnRestart}"
-                        Content="重启"/>
+            <TextBlock Grid.Row="1" Grid.Column="0" Margin="0 0 8 6" VerticalAlignment="Center" Text="服务器名称："/>
+            <TextBox Grid.Row="1" Grid.Column="1" Margin="0 0 0 6" VerticalAlignment="Center" Text="{Binding ServerName}"/>
 
-                <Button DockPanel.Dock="Left"
-                        MinWidth="60"
-                        Margin="6 0 0 0"
-                        Style="{StaticResource MaterialDesignFlatButton}"
-                        Click="{s:Action OnStop}"
-                        Content="停止"/>
-            </DockPanel>
+            <TextBlock Grid.Row="2" Grid.Column="0" Margin="0 0 8 6" VerticalAlignment="Center" Text="设备名称："/>
+            <TextBox Grid.Row="2" Grid.Column="1" Margin="0 0 0 6" VerticalAlignment="Center" Text="{Binding DeviceName}"/>
 
-            <DockPanel Margin="0 0 0 8" LastChildFill="False">
-                <TextBlock DockPanel.Dock="Left"
-                           MinWidth="150"
-                           VerticalAlignment="Center"
-                           Text="监听端口："/>
+            <TextBlock Grid.Row="3" Grid.Column="0" Margin="0 2 8 6" VerticalAlignment="Top" Text="暴露给客户端的轴："/>
+            <ItemsControl Grid.Row="3" Grid.Column="1" Margin="0 0 0 2" ItemsSource="{Binding AxisOptions}">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <WrapPanel/>
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <CheckBox Margin="0 0 12 6"
+                                  Content="{Binding Label}"
+                                  IsChecked="{Binding IsSelected}"/>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
 
-                <TextBox DockPanel.Dock="Left"
-                         Width="90"
-                         VerticalAlignment="Center"
-                         Text="{Binding Port}"/>
+            <TextBlock Grid.Row="4" Grid.Column="0" Margin="0 0 8 0" VerticalAlignment="Center" Text="空闲交还控制权："/>
+            <StackPanel Grid.Row="4" Grid.Column="1" Orientation="Horizontal">
+                <TextBox Width="60" VerticalAlignment="Center" Text="{Binding IdleRestoreSeconds}"/>
+                <TextBlock Margin="6 0 0 0" VerticalAlignment="Center" FontSize="11" Opacity="0.7" Text="秒（0=关闭）"/>
+            </StackPanel>
+        </Grid>
 
-                <TextBlock DockPanel.Dock="Left"
-                           Margin="8 0 0 0"
-                           VerticalAlignment="Center"
-                           FontSize="12"
-                           Opacity="0.7"
-                           Text="（Buttplug / Intiface 默认 12345；如果装了 Intiface Central 并开着，端口会冲突）"/>
-            </DockPanel>
+        <TextBlock Margin="0 0 0 8"
+                   FontSize="11"
+                   Opacity="0.68"
+                   TextWrapping="Wrap"
+                   Text="勾选的轴、自动接管、空闲交还、R 轴方式等修改会立即热生效（不断开外部连接，并主动推送设备刷新）；仅修改监听端口时需点击上方「重启」。"/>
 
-            <DockPanel Margin="0 0 0 8" LastChildFill="False">
-                <TextBlock DockPanel.Dock="Left"
-                           MinWidth="150"
-                           VerticalAlignment="Center"
-                           Text="服务器名称："/>
+        <WrapPanel Margin="0 0 0 8">
+            <CheckBox Margin="0 0 14 6"
+                      Content="外部控制时自动接管"
+                      IsChecked="{Binding AutoTakeover}"
+                      ToolTip="收到外部指令时暂时绕过脚本与运动提供器，交还后自动恢复"/>
+            <CheckBox Margin="0 0 14 6"
+                      Content="R 轴按位置暴露"
+                      IsChecked="{Binding RotateAsLinear}"
+                      ToolTip="绝大多数软件只发 LinearCmd，默认勾选才能驱动 R 轴"/>
+            <CheckBox Margin="0 0 14 6"
+                      Content="强制兼容形态"
+                      IsChecked="{Binding ForceCompat}"
+                      ToolTip="对所有客户端启用 Beat Banger 等自写客户端所需的兼容能力描述"/>
+        </WrapPanel>
 
-                <TextBox DockPanel.Dock="Left"
-                         Width="200"
-                         VerticalAlignment="Center"
-                         Text="{Binding ServerName}"/>
-            </DockPanel>
+        <Border Margin="0 0 0 6"
+                Padding="8 6 8 6"
+                Background="{DynamicResource MaterialDesignToolBarBackground}"
+                CornerRadius="4">
+            <StackPanel>
+                <TextBlock FontSize="11" TextWrapping="Wrap">
+                    <Run Text="地址："/><Run Text="{Binding ListenAddress, Mode=OneWay}"/><Run Text="　客户端："/><Run Text="{Binding ClientCount, Mode=OneWay}"/>
+                </TextBlock>
+                <TextBlock Margin="0 3 0 0" FontSize="11" TextWrapping="Wrap">
+                    <Run Text="暴露的执行器："/><Run Text="{Binding ActuatorSummary, Mode=OneWay}"/>
+                </TextBlock>
+                <TextBlock Margin="0 3 0 0" FontSize="11" TextWrapping="Wrap">
+                    <Run Text="最后一条指令："/><Run Text="{Binding LastCommand, Mode=OneWay}"/>
+                </TextBlock>
+                <TextBlock Margin="0 3 0 0"
+                           FontSize="11"
+                           Foreground="#D32F2F"
+                           TextWrapping="Wrap"
+                           Visibility="{Binding HasSkippedAxes, Converter={StaticResource BooleanToVisibilityConverter}}"
+                           Text="{Binding SkippedWarning, Mode=OneWay}"/>
+            </StackPanel>
+        </Border>
 
-            <DockPanel Margin="0 0 0 8" LastChildFill="False">
-                <TextBlock DockPanel.Dock="Left"
-                           MinWidth="150"
-                           VerticalAlignment="Center"
-                           Text="设备名称："/>
-
-                <TextBox DockPanel.Dock="Left"
-                         Width="200"
-                         VerticalAlignment="Center"
-                         Text="{Binding DeviceName}"/>
-            </DockPanel>
-
-            <DockPanel Margin="0 0 0 8" LastChildFill="False">
-                <TextBlock DockPanel.Dock="Left"
-                           MinWidth="150"
-                           VerticalAlignment="Center"
-                           Text="暴露给客户端的轴："/>
-
-                <TextBox DockPanel.Dock="Left"
-                         Width="200"
-                         VerticalAlignment="Center"
-                         Text="{Binding ExposedAxes}"/>
-            </DockPanel>
-
-            <TextBlock MaxWidth="470"
-                       Margin="0 0 0 8"
-                       HorizontalAlignment="Left"
-                       FontSize="12"
-                       Opacity="0.7"
-                       TextWrapping="Wrap"
-                       Text="用逗号分隔，按顺序暴露成「位置」执行器（L / R 开头的轴，用 LinearCmd）或「振动」执行器（V / A 开头的轴，用 ScalarCmd）。默认只暴露 L0，兼容性最好；写成 L0,R0,R1,R2,V0 这种可以一次暴露多个（客户端会看到多个执行器）。"/>
-
-            <DockPanel Margin="0 0 0 8" LastChildFill="False">
-                <TextBlock DockPanel.Dock="Left"
-                           MinWidth="150"
-                           VerticalAlignment="Center"
-                           Text="外部控制时自动接管："/>
-
-                <CheckBox DockPanel.Dock="Left"
-                          VerticalAlignment="Center"
-                          IsChecked="{Binding AutoTakeover}"/>
-
-                <TextBlock DockPanel.Dock="Left"
-                           Margin="8 0 0 0"
-                           VerticalAlignment="Center"
-                           FontSize="12"
-                           Opacity="0.7"
-                           Text="（收到外部指令时暂时绕过脚本与运动提供器，交还后自动恢复）"/>
-            </DockPanel>
-
-            <DockPanel Margin="0 0 0 12" LastChildFill="False">
-                <TextBlock DockPanel.Dock="Left"
-                           MinWidth="150"
-                           VerticalAlignment="Center"
-                           Text="空闲多久交还控制权："/>
-
-                <TextBox DockPanel.Dock="Left"
-                         Width="60"
-                         VerticalAlignment="Center"
-                         Text="{Binding IdleRestoreSeconds}"/>
-
-                <TextBlock DockPanel.Dock="Left"
-                           Margin="8 0 0 0"
-                           VerticalAlignment="Center"
-                           FontSize="12"
-                           Opacity="0.7"
-                           Text="秒（默认 0 = 关闭：只在对方明确停止、断开连接、或本程序自己的脚本开始播放时才交还）"/>
-            </DockPanel>
-
-            <DockPanel Margin="0 0 0 4" LastChildFill="False">
-                <TextBlock DockPanel.Dock="Left"
-                           MinWidth="150"
-                           VerticalAlignment="Center"
-                           Text="强制兼容形态："/>
-
-                <CheckBox DockPanel.Dock="Left"
-                          VerticalAlignment="Center"
-                          IsChecked="{Binding ForceCompat}"/>
-            </DockPanel>
-
-            <TextBlock MaxWidth="470"
-                       Margin="0 0 0 8"
-                       HorizontalAlignment="Left"
-                       FontSize="12"
-                       Opacity="0.7"
-                       TextWrapping="Wrap"
-                       Text="能力描述有两种形态：标准形态是 Buttplug v3 规范（给 VAM 等按规范实现的库用），兼容形态把 LinearCmd 也写成执行器数组并带上 FeatureDescriptor / DeviceDisplayName（Beat Banger 这类自写客户端只认这种，否则会闪退）。程序会按客户端名字自动识别（bbfh-client 等），这里勾上则对所有客户端都用兼容形态。"/>
-
-            <DockPanel Margin="0 0 0 4" LastChildFill="False">
-                <TextBlock DockPanel.Dock="Left"
-                           MinWidth="150"
-                           VerticalAlignment="Center"
-                           Text="R 轴按位置暴露："/>
-
-                <CheckBox DockPanel.Dock="Left"
-                          VerticalAlignment="Center"
-                          IsChecked="{Binding RotateAsLinear}"/>
-            </DockPanel>
-
-            <TextBlock MaxWidth="470"
-                       Margin="0 0 0 8"
-                       HorizontalAlignment="Left"
-                       FontSize="12"
-                       Opacity="0.7"
-                       TextWrapping="Wrap"
-                       Text="勾上后 R 轴不再作为「旋转执行器」暴露，而是作为「位置执行器」（索引接在 L 轴后面）。绝大多数软件只会发位置指令（LinearCmd）、一条旋转指令都不发 —— 那样 R 轴永远收不到指令，所以**默认就是勾上的**。只有当你用的软件明确按「旋转轴」使用 R 轴（能发 RotateCmd）时，才需要取消勾选。改完点「重启」生效。"/>
-
-            <Border Margin="0 0 0 10"
-                    Padding="10 8 10 8"
-                    Background="{DynamicResource MaterialDesignToolBarBackground}"
-                    CornerRadius="4">
-                <StackPanel>
-                    <TextBlock FontSize="12" TextWrapping="Wrap">
-                        <Run Text="状态："/><Run Text="{Binding StatusText, Mode=OneWay}"/>
-                    </TextBlock>
-                    <TextBlock Margin="0 4 0 0"
-                               FontSize="12"
-                               TextWrapping="Wrap">
-                        <Run Text="暴露的执行器："/><Run Text="{Binding ActuatorSummary, Mode=OneWay}"/>
-                    </TextBlock>
-                    <TextBlock Margin="0 4 0 0"
-                               FontSize="12"
-                               TextWrapping="Wrap">
-                        <Run Text="最后一条指令："/><Run Text="{Binding LastCommand, Mode=OneWay}"/>
-                    </TextBlock>
-                    <TextBlock Margin="0 4 0 0"
-                               FontSize="12"
-                               Foreground="#D32F2F"
-                               TextWrapping="Wrap"
-                               Visibility="{Binding HasSkippedAxes, Converter={StaticResource BooleanToVisibilityConverter}}"
-                               Text="{Binding SkippedWarning, Mode=OneWay}"/>
-                </StackPanel>
-            </Border>
-
-            <TextBlock MaxWidth="470"
-                       HorizontalAlignment="Left"
-                       FontSize="12"
-                       Opacity="0.7"
-                       TextWrapping="Wrap"
-                       Text="怎么用：启用后保持本程序运行，在支持 Buttplug 的软件的 Buttplug / Intiface 连接设置里填 ws://127.0.0.1:12345，它就会把这里的设备识别成一台可控制的多轴设备。外部软件发来的位置/振动指令会走本程序的轴管线，所以轴的限位、限速、归位照样生效，串口 / 蓝牙 / WiFi 也都能用。"/>
-        </StackPanel>
-    </Grid>
+        <TextBlock FontSize="11"
+                   Opacity="0.65"
+                   TextWrapping="Wrap"
+                   Text="在外部软件（如 VAM / Beat Banger）的 Buttplug 连接里填写 ws://127.0.0.1:12345 即可，指令走本程序轴管线（限位/限速/归位全生效）。"/>
+    </StackPanel>
 </UserControl>

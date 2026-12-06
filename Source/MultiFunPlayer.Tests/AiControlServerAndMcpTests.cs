@@ -20,13 +20,16 @@ public sealed class AiControlServerAndMcpTests
         return (host, orch, server);
     }
 
+    private static HttpClient CreateLoopbackClient(string baseUrl)
+        => new(new HttpClientHandler { UseProxy = false }) { BaseAddress = new Uri(baseUrl) };
+
     [Fact]
     public async Task RestApi_StatusMotionsStrokeAdjustStop_WorkEndToEnd()
     {
         var (host, orch, server) = CreateRunningServer();
         using var _ = server;
         using var __ = orch;
-        using var http = new HttpClient { BaseAddress = new Uri(server.BaseUrl) };
+        using var http = CreateLoopbackClient(server.BaseUrl);
 
         // 1. GET /api/v1/status
         var statusJson = JObject.Parse(await http.GetStringAsync("/api/v1/status"));
@@ -66,7 +69,7 @@ public sealed class AiControlServerAndMcpTests
         var (_, orch, server) = CreateRunningServer();
         using var _ = server;
         using var __ = orch;
-        using var http = new HttpClient { BaseAddress = new Uri(server.BaseUrl) };
+        using var http = CreateLoopbackClient(server.BaseUrl);
 
         using var req = new HttpRequestMessage(HttpMethod.Options, "/mcp");
         var resp = await http.SendAsync(req);
@@ -80,7 +83,7 @@ public sealed class AiControlServerAndMcpTests
         var (_, orch, server) = CreateRunningServer();
         using var _ = server;
         using var __ = orch;
-        using var http = new HttpClient { BaseAddress = new Uri(server.BaseUrl) };
+        using var http = CreateLoopbackClient(server.BaseUrl);
 
         async Task<HttpResponseMessage> PostMcp(string json) =>
             await http.PostAsync("/mcp", new StringContent(json, Encoding.UTF8, "application/json"));
@@ -135,6 +138,7 @@ public sealed class AiControlServerAndMcpTests
         using var _ = server;
         using var __ = orch;
         using var ws = new ClientWebSocket();
+        ws.Options.Proxy = null;
 
         await ws.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
 

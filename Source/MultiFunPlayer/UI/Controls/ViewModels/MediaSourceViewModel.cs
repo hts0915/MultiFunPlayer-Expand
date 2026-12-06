@@ -59,6 +59,12 @@ internal sealed class MediaSourceViewModel : Conductor<IMediaSource>.Collection.
     protected override void OnViewLoaded()
     {
         base.OnViewLoaded();
+        EnsureStarted();
+    }
+
+    /// <summary>确保媒体源自动扫描在启动时立刻开始（分页布局下第 2 页初始隐藏时也能自动连播放器）。</summary>
+    internal void EnsureStarted()
+    {
         _task ??= Task.Run(() => ScanAsync(_cancellationSource.Token));
     }
 
