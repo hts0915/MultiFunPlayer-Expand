@@ -19,7 +19,8 @@ internal sealed record SerialPortOptions(
     int ReadTimeout,
     int WriteTimeout,
     int ReadBufferSize,
-    int WriteBufferSize);
+    int WriteBufferSize,
+    string DeviceId = null);
 
 /// <summary>串口传输的抽象，方便在 Win32 直控与系统串口库之间切换。</summary>
 internal interface ISerialTransport : IDisposable
@@ -55,8 +56,40 @@ internal static class SerialTransport
     /// 表现出来就是"连接和断开设备的瞬间乱扭"。自己控制 DCB 可以把这两个信号一直钉在关闭状态，
     /// 连接与断开都不产生任何跳变。
     /// </summary>
-    public static ISerialTransport Open(SerialPortOptions options)
+    public static ISerialTransport Open(SerialPortOptions options, bool fastBluetoothReconnect = false, CancellationToken token = default)
     {
+        // 蓝牙串口（BTHENUM）优先走 Windows 原生 Winsock RFCOMM 直连：
+        // 绕过容易在设备重启后卡死的 bthmodem 虚拟串口驱动，并支持自动清理残留 ACL 链路。
+        if (SerialPortUtils.TryExtractBluetoothMac(options.DeviceId, out var btMac))
+        {
+            // 后台自动重连（等待设备重启开机）时只做单轮 4.5s RFCOMM 握手，不再叠加 10 秒的 COMx 超时兜底，
+            // 否则设备刚开机就会被上一轮的 COM 超时拖慢 15 秒。
+            var rfcomm = new BluetoothRfcommTransport(btMac, options, allowAclResetOnRetry: !fastBluetoothReconnect);
+            try
+            {
+                rfcomm.Open(token);
+                return rfcomm;
+            }
+            catch (OperationCanceledException)
+            {
+                rfcomm.Dispose();
+                throw;
+            }
+            catch (Exception e)
+            {
+                rfcomm.Dispose();
+                var hasPhysicalComPort = !string.IsNullOrWhiteSpace(options.PortName)
+                    && options.PortName.StartsWith("COM", StringComparison.OrdinalIgnoreCase);
+                if (fastBluetoothReconnect || !hasPhysicalComPort)
+                    throw;
+
+                Logger.Warn(e, "蓝牙 RFCOMM 直连 {0}（{1}）失败，退回常规串口打开",
+                    options.PortName, SerialPortUtils.FormatBluetoothMac(btMac));
+            }
+        }
+
+        token.ThrowIfCancellationRequested();
+
         try
         {
             var transport = new Win32SerialTransport(options);

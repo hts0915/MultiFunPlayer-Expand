@@ -8,7 +8,9 @@ using NLog;
 using Stylet;
 using StyletIoC;
 using System.IO;
+using System.Windows;
 using System.Windows.Media;
+using MultiFunPlayer.UI.Controls.Views;
 
 namespace MultiFunPlayer.UI.Controls.ViewModels;
 
@@ -27,6 +29,8 @@ internal sealed class OsrSimulatorViewModel : Screen, IHandle<SettingsMessage>, 
 
     private readonly IContainer _container;
     private readonly OsrSimulatorBus _bus;
+    private Window _popupWindow;
+    private bool _lastVirtualConnected;
     private bool _loading;
     private bool _disposed;
 
@@ -71,6 +75,7 @@ internal sealed class OsrSimulatorViewModel : Screen, IHandle<SettingsMessage>, 
     {
         _container = container;
         _bus = bus;
+        _lastVirtualConnected = _bus.IsVirtualDeviceConnected;
         _bus.ConnectionStateChanged += HandleBusConnectionStateChanged;
         eventAggregator.Subscribe(this);
     }
@@ -110,12 +115,101 @@ internal sealed class OsrSimulatorViewModel : Screen, IHandle<SettingsMessage>, 
         try
         {
             var outputTargets = _container.Get<OutputTargetViewModel>();
-            await outputTargets.EnsureAndToggleVirtualTargetAsync();
+            // 注意：项目启用了 ConfigureAwait.Fody，必须显式 ConfigureAwait(true) 回到 WPF STA 主线程操作弹窗
+            await outputTargets.EnsureAndToggleVirtualTargetAsync().ConfigureAwait(true);
+            SyncPopupWithConnectionState();
         }
         catch (Exception e)
         {
             Logger.Warn(e, "一键切换虚拟设备失败");
         }
+    }
+
+    private void SyncPopupWithConnectionState()
+    {
+        var connected = IsVirtualDeviceConnected;
+        if (connected == _lastVirtualConnected)
+            return;
+
+        _lastVirtualConnected = connected;
+        if (connected)
+            ShowPopupWindow();
+        else
+            ClosePopupWindow();
+    }
+
+    private void ShowPopupWindow()
+    {
+        if (_disposed)
+            return;
+
+        if (_popupWindow != null)
+        {
+            if (_popupWindow.WindowState == WindowState.Minimized)
+                _popupWindow.WindowState = WindowState.Normal;
+            _popupWindow.Activate();
+            return;
+        }
+
+        try
+        {
+            var simView = new OsrSimulatorView { DataContext = this };
+            Stylet.Xaml.View.SetActionTarget(simView, this);
+
+            var win = new Window
+            {
+                Title = "3D 虚拟设备模拟器",
+                Width = 480,
+                Height = 620,
+                MinWidth = 380,
+                MinHeight = 460,
+                Topmost = true,
+                WindowStartupLocation = WindowStartupLocation.CenterScreen,
+                Content = simView,
+            };
+            win.Closed += (_, _) =>
+            {
+                simView.DataContext = null;
+                simView.DisposeWebView();
+                var closedByUser = ReferenceEquals(_popupWindow, win);
+                if (closedByUser)
+                {
+                    _popupWindow = null;
+                    if (!_disposed && IsVirtualDeviceConnected)
+                        _ = DisconnectVirtualOnPopupClosedAsync();
+                }
+            };
+
+            _popupWindow = win;
+            win.Show();
+        }
+        catch (Exception e)
+        {
+            Logger.Warn(e, "弹出 3D 模拟器独立窗口失败");
+        }
+    }
+
+    private async Task DisconnectVirtualOnPopupClosedAsync()
+    {
+        try
+        {
+            var outputTargets = _container.Get<OutputTargetViewModel>();
+            await outputTargets.DisconnectVirtualTargetsAsync().ConfigureAwait(true);
+        }
+        catch (Exception e)
+        {
+            Logger.Warn(e, "关闭独立 3D 模拟器窗口后断开虚拟设备失败");
+        }
+    }
+
+    private void ClosePopupWindow()
+    {
+        if (_popupWindow == null)
+            return;
+
+        var win = _popupWindow;
+        _popupWindow = null;
+        try { win.Close(); } catch { }
     }
 
     public void OnCameraIso() => SendCameraPreset("iso");
@@ -217,6 +311,7 @@ internal sealed class OsrSimulatorViewModel : Screen, IHandle<SettingsMessage>, 
                 return;
 
             NotifyStatusProperties();
+            SyncPopupWithConnectionState();
             if (IsWebViewReady)
                 SendStatusToWeb();
         });
@@ -308,6 +403,7 @@ internal sealed class OsrSimulatorViewModel : Screen, IHandle<SettingsMessage>, 
             return;
 
         _disposed = true;
+        ClosePopupWindow();
         _bus.ConnectionStateChanged -= HandleBusConnectionStateChanged;
     }
 }

@@ -75,40 +75,164 @@
                        TextWrapping="Wrap"/>
         </Border>
 
-        <!-- 实时频谱电平表 -->
+        <!-- 各频段音量与预计设备行程对比（点击任意频段可直接切换，金色高亮为当前设备行程最大频段） -->
         <Border Margin="0 0 0 10"
                 Padding="10 8"
                 Background="{DynamicResource MaterialDesignToolBarBackground}"
-                CornerRadius="6">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="42"/>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="34"/>
-                </Grid.ColumnDefinitions>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                </Grid.RowDefinitions>
+                BorderBrush="{DynamicResource MaterialDesignDivider}"
+                BorderThickness="1"
+                CornerRadius="8">
+            <StackPanel>
+                <!-- 头部摘要：当前最大行程频段 + 一键切换 / 自动追随 -->
+                <DockPanel Margin="0 0 0 7" LastChildFill="True">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Height="21"
+                                Margin="0 0 6 0"
+                                Padding="7 0"
+                                Click="{s:Action OnSwitchToBestBand}"
+                                Content="切到最大"
+                                FontSize="10"
+                                Style="{StaticResource MaterialDesignRaisedButton}"
+                                Visibility="{Binding CanSwitchToBestBand, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                ToolTip="立刻将重点频段切换到当前设备行程最大的频段"/>
+                        <CheckBox VerticalAlignment="Center"
+                                  Content="自动追随"
+                                  FontSize="10.5"
+                                  IsChecked="{Binding AutoBestBand}"
+                                  ToolTip="开启后自动切换到能让设备运动行程最大的频段（带防抖）"/>
+                    </StackPanel>
 
-                <TextBlock Grid.Row="0" Grid.Column="0" VerticalAlignment="Center" FontSize="11" Opacity="0.75" Text="低音"/>
-                <ProgressBar Grid.Row="0" Grid.Column="1" Height="6" Margin="4 3" Maximum="100" Value="{Binding BassPercent, Mode=OneWay}" Foreground="#3F51B5"/>
-                <TextBlock Grid.Row="0" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="10" Opacity="0.7" Text="{Binding BassPercent, StringFormat={}{0:0}%}"/>
+                    <TextBlock Margin="0 0 6 0"
+                               VerticalAlignment="Center"
+                               FontSize="11"
+                               FontWeight="SemiBold"
+                               Foreground="#FFB300"
+                               Text="{Binding BestStrokeSummaryText}"
+                               TextTrimming="CharacterEllipsis"/>
+                </DockPanel>
 
-                <TextBlock Grid.Row="1" Grid.Column="0" VerticalAlignment="Center" FontSize="11" Opacity="0.75" Text="人声"/>
-                <ProgressBar Grid.Row="1" Grid.Column="1" Height="6" Margin="4 3" Maximum="100" Value="{Binding MidPercent, Mode=OneWay}" Foreground="#00897B"/>
-                <TextBlock Grid.Row="1" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="10" Opacity="0.7" Text="{Binding MidPercent, StringFormat={}{0:0}%}"/>
+                <!-- 4 频段双条对比卡片（细条=音频音量，粗条=反应到设备的预计 L0 行程，点击可直切） -->
+                <ItemsControl ItemsSource="{Binding BandRows}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Margin="0 0 0 5"
+                                    Padding="7 5"
+                                    CornerRadius="6"
+                                    Cursor="Hand"
+                                    MouseLeftButtonDown="OnBandRowClick"
+                                    Tag="{Binding}"
+                                    ToolTip="点击将此频段设为当前驱动频段；上方细条为音量，下方粗条为反应到设备的实际行程">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Background" Value="#0EFFFFFF"/>
+                                        <Setter Property="BorderBrush" Value="Transparent"/>
+                                        <Setter Property="BorderThickness" Value="1"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsActiveBand}" Value="True">
+                                                <Setter Property="Background" Value="#1C2196F3"/>
+                                                <Setter Property="BorderBrush" Value="#8829B6F6"/>
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding IsBestStroke}" Value="True">
+                                                <Setter Property="Background" Value="#24FFB300"/>
+                                                <Setter Property="BorderBrush" Value="#FFFFB300"/>
+                                                <Setter Property="BorderThickness" Value="1.4"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
 
-                <TextBlock Grid.Row="2" Grid.Column="0" VerticalAlignment="Center" FontSize="11" Opacity="0.75" Text="高频"/>
-                <ProgressBar Grid.Row="2" Grid.Column="1" Height="6" Margin="4 3" Maximum="100" Value="{Binding TreblePercent, Mode=OneWay}" Foreground="#FB8C00"/>
-                <TextBlock Grid.Row="2" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="10" Opacity="0.7" Text="{Binding TreblePercent, StringFormat={}{0:0}%}"/>
+                                <StackPanel>
+                                    <DockPanel Margin="0 0 0 3" LastChildFill="True">
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Margin="0 0 8 0"
+                                                       VerticalAlignment="Center"
+                                                       FontSize="10"
+                                                       Opacity="0.65"
+                                                       Text="{Binding LevelPercent, StringFormat=音量 {0:0}%}"/>
+                                            <TextBlock VerticalAlignment="Center"
+                                                       FontSize="10.5"
+                                                       FontWeight="SemiBold"
+                                                       Text="{Binding EstimatedStrokePercent, StringFormat=行程 {0:0}%}">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Opacity" Value="0.88"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsBestStroke}" Value="True">
+                                                                <Setter Property="Foreground" Value="#FFD54F"/>
+                                                                <Setter Property="Opacity" Value="1"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </StackPanel>
 
-                <TextBlock Grid.Row="3" Grid.Column="0" VerticalAlignment="Center" FontSize="11" FontWeight="SemiBold" Text="驱动"/>
-                <ProgressBar Grid.Row="3" Grid.Column="1" Height="7" Margin="4 4 4 2" Maximum="100" Value="{Binding EnvelopePercent, Mode=OneWay}" Foreground="#43A047"/>
-                <TextBlock Grid.Row="3" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="10" FontWeight="SemiBold" Text="{Binding EnvelopePercent, StringFormat={}{0:0}%}"/>
-            </Grid>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock FontSize="11" FontWeight="SemiBold" Text="{Binding Name}"/>
+                                            <TextBlock Margin="5 0 0 0" VerticalAlignment="Center" FontSize="9.5" Opacity="0.6" Text="{Binding RangeText}"/>
+
+                                            <Border Margin="6 0 0 0"
+                                                    Padding="5 1"
+                                                    VerticalAlignment="Center"
+                                                    Background="#FF1976D2"
+                                                    CornerRadius="7"
+                                                    Visibility="{Binding IsActiveBand, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                                <TextBlock FontSize="9" FontWeight="SemiBold" Foreground="White" Text="驱动中"/>
+                                            </Border>
+
+                                            <Border Margin="4 0 0 0"
+                                                    Padding="5 1"
+                                                    VerticalAlignment="Center"
+                                                    Background="#FFE65100"
+                                                    CornerRadius="7"
+                                                    Visibility="{Binding IsBestStroke, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                                <TextBlock FontSize="9" FontWeight="SemiBold" Foreground="White" Text="最大行程"/>
+                                            </Border>
+                                        </StackPanel>
+                                    </DockPanel>
+
+                                    <!-- 上：实时音频音量电平（细条） -->
+                                    <ProgressBar Height="3"
+                                                 Margin="0 0 0 2"
+                                                 Maximum="100"
+                                                 Opacity="0.65"
+                                                 Value="{Binding LevelPercent, Mode=OneWay}"
+                                                 Foreground="{Binding AccentBrush}"/>
+
+                                    <!-- 下：反应到设备的预计行程（粗条，最大行程频段金色高亮） -->
+                                    <ProgressBar Height="6"
+                                                 Maximum="100"
+                                                 Value="{Binding EstimatedStrokePercent, Mode=OneWay}">
+                                        <ProgressBar.Style>
+                                            <Style TargetType="ProgressBar" BasedOn="{StaticResource {x:Type ProgressBar}}">
+                                                <Setter Property="Foreground" Value="{Binding AccentBrush}"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsBestStroke}" Value="True">
+                                                        <Setter Property="Foreground" Value="#FFFFB300"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </ProgressBar.Style>
+                                    </ProgressBar>
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <!-- 底部当前实际输出行程 -->
+                <Grid Margin="2 3 2 0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Margin="0 0 6 0" VerticalAlignment="Center" FontSize="11" FontWeight="SemiBold" Text="当前输出"/>
+                    <ProgressBar Grid.Column="1" Height="6" VerticalAlignment="Center" Maximum="100" Value="{Binding EnvelopePercent, Mode=OneWay}" Foreground="#43A047"/>
+                    <TextBlock Grid.Column="2" Margin="8 0 0 0" VerticalAlignment="Center" FontSize="10.5" FontWeight="SemiBold" Foreground="#66BB6A"
+                               Text="{Binding ActualDeviceStrokePercent, StringFormat=实测行程 {0:0}%}"/>
+                </Grid>
+            </StackPanel>
         </Border>
 
         <!-- 一键场景预设 -->
@@ -274,6 +398,45 @@
                     <TextBlock DockPanel.Dock="Right" FontSize="11" Opacity="0.8" Text="{Binding SmoothnessText}"/>
                 </DockPanel>
                 <Slider Minimum="0.05" Maximum="0.95" SmallChange="0.02" TickFrequency="0.02" Value="{Binding Smoothness}"/>
+
+                <!-- 行程扩大倍率（快捷档位 + 滑块微调） -->
+                <DockPanel Margin="0 4 0 3">
+                    <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center" FontSize="11" FontWeight="Medium" Text="行程扩大倍率"/>
+                    <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="11" FontWeight="SemiBold" Foreground="#FFB300" Text="{Binding StrokeMultiplierText}"/>
+                </DockPanel>
+                <ItemsControl Margin="0 0 0 3" ItemsSource="{Binding StrokeMultiplierPresets}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <UniformGrid Columns="6"/>
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Button Height="22"
+                                    Margin="1.5 0"
+                                    Padding="0"
+                                    Content="{Binding Label}"
+                                    FontSize="10.5"
+                                    Click="OnMultiplierPresetClick"
+                                    Tag="{Binding}"
+                                    ToolTip="一键切换设备行程放大倍率（安全钳位在设备物理行程范围内）">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource MaterialDesignOutlinedButton}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                <Setter Property="Background" Value="#2EFFB300"/>
+                                                <Setter Property="BorderBrush" Value="#FFFFB300"/>
+                                                <Setter Property="FontWeight" Value="SemiBold"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <Slider Minimum="0.5" Maximum="3.0" SmallChange="0.05" TickFrequency="0.05" Value="{Binding StrokeMultiplier}"
+                        ToolTip="精细调节设备行程扩大倍率（0.5x – 3.0x）"/>
 
                 <!-- 行程幅度范围 -->
                 <DockPanel Margin="0 4 0 2">

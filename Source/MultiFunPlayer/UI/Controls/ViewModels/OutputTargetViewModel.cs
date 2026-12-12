@@ -8,6 +8,7 @@ using Newtonsoft.Json.Linq;
 using NLog;
 using Stylet;
 using StyletIoC;
+using System.Collections.Concurrent;
 using System.Net;
 using SerialPortInfo = MultiFunPlayer.OutputTarget.ViewModels.SerialOutputTarget.SerialPortInfo;
 
@@ -30,6 +31,15 @@ internal sealed class OutputTargetViewModel : Conductor<IOutputTarget>.Collectio
     private CancellationTokenSource _cancellationSource;
     private Dictionary<IOutputTarget, SemaphoreSlim> _semaphores;
     private SemaphoreSlim _scanIntervalSemaphore;
+    private VirtualOutputTarget _virtualTarget;
+    private readonly SemaphoreSlim _virtualTargetSemaphore = new(1, 1);
+    private readonly ConcurrentDictionary<IOutputTarget, byte> _suppressedAutoConnectTargets = new();
+    private readonly object _standbyLock = new();
+    private BluetoothRfcommTransport _standbyBtTransport;
+    private ulong _standbyBtMac;
+    private CancellationTokenSource _standbyCts;
+    private CancellationTokenSource _btReconnectCts;
+    private int _usbFailoverRunning;
 
     public List<Type> AvailableOutputTargetTypes { get; }
 
@@ -41,6 +51,9 @@ internal sealed class OutputTargetViewModel : Conductor<IOutputTarget>.Collectio
 
     /// <summary>AI 控制服务：在「输出目标」面板里一键开关与停止 AI 动作（详细设置内联展开）。</summary>
     [Inject] public AiControlSettingsViewModel AiControl { get; set; }
+
+    /// <summary>3D 模拟器：位于最右侧面板，连接/断开虚拟设备时自动弹开和关闭独立窗口。</summary>
+    [Inject] public OsrSimulatorViewModel OsrSimulator { get; set; }
 
     public bool ContentVisible { get; set; }
     public int ScanDelay { get; set; } = 2500;
@@ -61,7 +74,10 @@ internal sealed class OutputTargetViewModel : Conductor<IOutputTarget>.Collectio
         _cancellationSource = new CancellationTokenSource();
         _scanIntervalSemaphore = new SemaphoreSlim(0);
 
-        AvailableOutputTargetTypes = ReflectionUtils.FindImplementations<IOutputTarget>().ToList();
+        // 「虚拟设备」改为由最右侧「3D 模拟器」面板后台托管，不再占用顶部输出目标标签页
+        AvailableOutputTargetTypes = ReflectionUtils.FindImplementations<IOutputTarget>()
+            .Where(t => t != typeof(VirtualOutputTarget))
+            .ToList();
     }
 
     /// <summary>属性注入完成后再订阅：ButtplugServer 是 [Inject] 属性，构造函数里还是 null。</summary>
@@ -77,7 +93,9 @@ internal sealed class OutputTargetViewModel : Conductor<IOutputTarget>.Collectio
     private void OnButtplugClientReleasedControl()
         => NotifyAlways("外部软件（游戏等）已断开连接，控制权已交还给脚本");
 
-    public void AddItem(Type type)
+    public void AddItem(Type type) => AddItem(type, activate: true);
+
+    private void AddItem(Type type, bool activate)
     {
         var usedIndices = Items.Where(x => x.GetType() == type)
                                .Select(x => x.InstanceIndex)
@@ -93,18 +111,25 @@ internal sealed class OutputTargetViewModel : Conductor<IOutputTarget>.Collectio
         if (instance == null)
             return;
 
-        AddItem(instance);
+        AddItem(instance, activate);
     }
 
-    private void AddItem(IOutputTarget target)
+    private void AddItem(IOutputTarget target, bool activate = true)
     {
         Items.Add(target);
-        ActivateItem(target);
+        if (activate || ActiveItem == null)
+            ActivateItem(target);
         _semaphores.Add(target, new SemaphoreSlim(1, 1));
 
         Logger.Debug("Added new output \"{0}\"", target.Identifier);
         RegisterActions(_shortcutManager, target);
         RegisterProperties(_propertyManager, target);
+
+        if (target is SerialOutputTarget serialTarget)
+        {
+            serialTarget.UnexpectedDisconnectHandler = OnSerialUnexpectedDisconnect;
+            serialTarget.Connected += OnSerialConnected;
+        }
     }
 
     public async void RemoveItem(IOutputTarget target)
@@ -112,6 +137,13 @@ internal sealed class OutputTargetViewModel : Conductor<IOutputTarget>.Collectio
         Logger.Debug("Removing output \"{0}\"", target.Identifier);
 
         CloseItem(target);
+        _suppressedAutoConnectTargets.TryRemove(target, out _);
+
+        if (target is SerialOutputTarget serialTarget)
+        {
+            serialTarget.UnexpectedDisconnectHandler = null;
+            serialTarget.Connected -= OnSerialConnected;
+        }
 
         var semaphore = _semaphores[target];
         _semaphores.Remove(target);
@@ -177,6 +209,17 @@ internal sealed class OutputTargetViewModel : Conductor<IOutputTarget>.Collectio
             {
                 foreach (var item in items)
                 {
+                    // 兼容旧配置：将之前保存的「虚拟设备」迁移为后台托管实例，不再显示为顶部输出目标标签页
+                    if (item is VirtualOutputTarget virtualTarget)
+                    {
+                        virtualTarget.AutoConnectEnabled = false;
+                        if (_virtualTarget == null)
+                            _virtualTarget = virtualTarget;
+                        else
+                            virtualTarget.Dispose();
+                        continue;
+                    }
+
                     var isDuplicate = Items.Any(x => x.GetType() == item.GetType() && x.InstanceIndex == item.InstanceIndex);
                     if (isDuplicate)
                     {
@@ -201,30 +244,82 @@ internal sealed class OutputTargetViewModel : Conductor<IOutputTarget>.Collectio
 
         await _semaphores[target].WaitAsync(token);
         if (target.Status == ConnectionStatus.Connected)
+        {
+            if (target is VirtualOutputTarget)
+                _suppressedAutoConnectTargets[target] = 0;
+            // 用户手动断开数据线或蓝牙时，停止后台热备与蓝牙自动重连循环，完全尊重手动操作
+            if (target is SerialOutputTarget st)
+            {
+                CancelBluetoothReconnect();
+                if (!IsBluetoothSerialTarget(st))
+                    DisposeBluetoothStandby();
+            }
             await DisconnectAsync(target, token);
+        }
         else if (target.Status == ConnectionStatus.Disconnected)
+        {
+            _suppressedAutoConnectTargets.TryRemove(target, out _);
+            // 手动点蓝牙连接时，取消任何旧的自动重连循环；若旧 MAC 已失效则自动刷新为当前已配对设备；若有存活热备通道直接零延迟接管
+            if (target is SerialOutputTarget bt && SerialPortUtils.TryExtractBluetoothMac(bt.SelectedSerialPortDeviceId, out var btMac))
+            {
+                CancelBluetoothReconnect();
+                if (!SerialPortUtils.IsBluetoothDevicePaired(btMac)
+                    && RefreshBluetoothTargetPort(bt)
+                    && SerialPortUtils.TryExtractBluetoothMac(bt.SelectedSerialPortDeviceId, out var refreshedMac))
+                {
+                    btMac = refreshedMac;
+                }
+
+                var standby = TakeLiveStandbyTransport(btMac);
+                if (standby != null)
+                    bt.AttachPreopenedTransport(standby, skipStartupRamp: false);
+            }
             await ConnectAsync(target, ConnectionType.Manual, token);
+        }
 
         _semaphores[target].Release();
     }
 
-    /// <summary>供 3D 模拟器面板一键切换虚拟设备：若尚未添加「虚拟设备」输出目标，则自动添加并连接。</summary>
+    /// <summary>供 3D 模拟器面板一键切换虚拟设备：后台托管 VirtualOutputTarget，不在顶部输出目标栏新增标签页。</summary>
     public async Task EnsureAndToggleVirtualTargetAsync()
     {
-        var target = Items.OfType<VirtualOutputTarget>().FirstOrDefault();
-        if (target == null)
+        var token = _cancellationSource.Token;
+        await _virtualTargetSemaphore.WaitAsync(token);
+        try
         {
-            await Execute.OnUIThreadAsync(() => AddItem(typeof(VirtualOutputTarget)));
-            target = Items.OfType<VirtualOutputTarget>().FirstOrDefault();
-        }
-        else
-        {
-            await Execute.OnUIThreadAsync(() => ActivateItem(target));
-        }
+            _virtualTarget ??= _outputTargetFactory.CreateOutputTarget(typeof(VirtualOutputTarget), 0) as VirtualOutputTarget;
+            if (_virtualTarget == null)
+                return;
 
-        if (target != null)
-            await ToggleConnectAsync(target);
+            if (_virtualTarget.Status == ConnectionStatus.Connected)
+                await DisconnectAsync(_virtualTarget, token);
+            else if (_virtualTarget.Status == ConnectionStatus.Disconnected)
+                await ConnectAsync(_virtualTarget, ConnectionType.Manual, token);
+        }
+        finally
+        {
+            _virtualTargetSemaphore.Release();
+        }
     }
+
+    /// <summary>当用户直接点击独立 3D 模拟器窗口右上角关闭按钮时，同步断开后台托管的虚拟设备。</summary>
+    public async Task DisconnectVirtualTargetsAsync()
+    {
+        var token = _cancellationSource.Token;
+        await _virtualTargetSemaphore.WaitAsync(token);
+        try
+        {
+            if (_virtualTarget?.Status == ConnectionStatus.Connected)
+                await DisconnectAsync(_virtualTarget, token);
+        }
+        finally
+        {
+            _virtualTargetSemaphore.Release();
+        }
+    }
+
+    /// <summary>「输出目标」面板里 3D 模拟器折叠卡片的一键开关按钮。</summary>
+    public void OnToggleOsrSimulatorVirtualDevice() => OsrSimulator?.OnToggleVirtualDevice();
 
     private async Task ConnectAsync(IOutputTarget target, ConnectionType connectionType, CancellationToken token)
     {
@@ -249,11 +344,11 @@ internal sealed class OutputTargetViewModel : Conductor<IOutputTarget>.Collectio
             {
                 foreach (var target in Items.ToList())
                 {
-                    if (!target.AutoConnectEnabled)
+                    if (!target.AutoConnectEnabled || _suppressedAutoConnectTargets.ContainsKey(target))
                         continue;
 
                     await _semaphores[target].WaitAsync(token);
-                    if (target.Status != ConnectionStatus.Connected)
+                    if (target.Status != ConnectionStatus.Connected && !_suppressedAutoConnectTargets.ContainsKey(target))
                         await ConnectAsync(target, ConnectionType.AutoConnect, token);
 
                     _semaphores[target].Release();
@@ -298,6 +393,432 @@ internal sealed class OutputTargetViewModel : Conductor<IOutputTarget>.Collectio
         catch (Exception e)
         {
             Logger.Error(e, "Startup connection failed");
+        }
+    }
+
+    private bool IsBluetoothSerialTarget(SerialOutputTarget target)
+        => target != null && SerialPortUtils.IsBluetoothDeviceId(target.SelectedSerialPortDeviceId);
+
+    /// <summary>
+    /// 当数据线或蓝牙串口在运行过程中意外断开（非手动点击断开）时：
+    /// - 数据线断开：若开启「数据线断开自动切蓝牙」，立即走热备秒切或极速冷切；
+    /// - 蓝牙断开（例如关闭设备后再重新打开）：自动在后台轮询重连蓝牙（带残留 ACL 清理），设备重新开机后自动恢复！
+    /// 返回 true 表示已接管，不再弹阻塞错误弹窗。
+    /// </summary>
+    private bool OnSerialUnexpectedDisconnect(SerialOutputTarget source, string reason)
+    {
+        if (IsBluetoothSerialTarget(source))
+        {
+            Logger.Info("蓝牙 {0} 运行中意外断开（{1}），启动自动刷新重连（等待设备重新开机）", source.Identifier, reason);
+            StartBluetoothAutoReconnect(source, reason);
+            return true;
+        }
+
+        if (!_startupConnection.AutoFallbackToBluetoothOnUsbDisconnect)
+            return false;
+
+        if (Interlocked.CompareExchange(ref _usbFailoverRunning, 1, 0) != 0)
+            return true;
+
+        Logger.Info("数据线 {0} 运行中意外断开（{1}），启动自动切换蓝牙流程", source.Identifier, reason);
+        _ = Task.Run(() => FailoverUsbToBluetoothAsync(source, reason, _cancellationSource.Token));
+        return true;
+    }
+
+    private void StartBluetoothAutoReconnect(SerialOutputTarget btTarget, string reason)
+    {
+        CancellationToken reconnectToken;
+        lock (_standbyLock)
+        {
+            _btReconnectCts?.Cancel();
+            _btReconnectCts?.Dispose();
+            _btReconnectCts = CancellationTokenSource.CreateLinkedTokenSource(_cancellationSource.Token);
+            reconnectToken = _btReconnectCts.Token;
+        }
+
+        _ = Task.Run(() => ReconnectBluetoothLoopAsync(btTarget, reason, reconnectToken));
+    }
+
+    private void CancelBluetoothReconnect()
+    {
+        lock (_standbyLock)
+        {
+            _btReconnectCts?.Cancel();
+            _btReconnectCts?.Dispose();
+            _btReconnectCts = null;
+        }
+    }
+
+    private async Task ReconnectBluetoothLoopAsync(SerialOutputTarget btTarget, string reason, CancellationToken token)
+    {
+        try
+        {
+            NotifyAlways("蓝牙连接已中断（设备可能关机/重启），正在自动等待重连…");
+
+            // 最多持续自动重连约 3 分钟：单次 RFCOMM 尝试受限于 4.5s 超时且不再叠加 10s COM 兜底，
+            // 设备一开机 3~5 秒内即可自动恢复，且关闭软件或插回数据线瞬间取消
+            var deadline = Environment.TickCount64 + 180_000;
+            var attempt = 0;
+            while (!token.IsCancellationRequested && Environment.TickCount64 < deadline)
+            {
+                var delayMs = attempt == 0 ? 600 : (attempt < 20 ? 800 : 2000);
+                await Task.Delay(delayMs, token);
+                attempt++;
+
+                // 如果数据线此时已经接上并连好了，直接交回数据线，结束蓝牙重连
+                var usbConnected = Items.OfType<SerialOutputTarget>()
+                    .Any(t => !IsBluetoothSerialTarget(t) && t.Status == ConnectionStatus.Connected);
+                if (usbConnected)
+                {
+                    Logger.Info("数据线已恢复连接，停止蓝牙 {0} 自动重连", btTarget.Identifier);
+                    return;
+                }
+
+                if (btTarget.Status == ConnectionStatus.Connected)
+                    return;
+
+                // 若当前蓝牙目标的 MAC 已不在系统配对列表里（例如切换/重配了 DKSJ-BT），自动刷新到最新的已配对蓝牙设备
+                if (SerialPortUtils.TryExtractBluetoothMac(btTarget.SelectedSerialPortDeviceId, out var curMac))
+                {
+                    if (!SerialPortUtils.IsBluetoothDevicePaired(curMac))
+                    {
+                        var refreshed = RefreshBluetoothTargetPort(btTarget);
+                        if (refreshed && SerialPortUtils.TryExtractBluetoothMac(btTarget.SelectedSerialPortDeviceId, out var newMac))
+                            curMac = newMac;
+                    }
+
+                    // 每 2 次尝试清理一次残留 ACL 链路，避免旧链路卡死
+                    if (attempt % 2 == 0)
+                        SerialPortUtils.TryDisconnectBluetoothAcl(curMac);
+                }
+
+                btTarget.MarkNextConnectAsFastFailover();
+                Logger.Info("蓝牙自动重连：第 {0} 次尝试连接 {1}（{2}）",
+                    attempt, btTarget.Identifier, btTarget.SelectedSerialPort?.PortName ?? btTarget.SelectedSerialPortDeviceId);
+
+                if (await TryConnectAsync(btTarget, token, ConnectionType.AutoConnect))
+                {
+                    var portLabel = btTarget.SelectedSerialPort?.PortName ?? btTarget.Identifier;
+                    Logger.Info("蓝牙 {0}（{1}）已自动重连恢复（第 {2} 次尝试）", btTarget.Identifier, portLabel, attempt);
+                    NotifyAlways($"蓝牙已自动重连恢复（{portLabel}）");
+                    return;
+                }
+            }
+
+            if (!token.IsCancellationRequested)
+                NotifyAlways("蓝牙等待重连超时（设备可能仍处于关机状态，开机后点击连接即可）");
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception e)
+        {
+            Logger.Warn(e, "蓝牙自动重连循环异常");
+        }
+    }
+
+    /// <summary>
+    /// 数据线连上时：
+    /// 1) 自动断开当前已连接的蓝牙串口，避免双通道冲突；
+    /// 2) 若启用了「数据线断开自动切蓝牙」，在后台提前解析好蓝牙目标（免去断开时 1 秒 WMI 扫描），
+    ///    并在启用「蓝牙热备」时预建立一条静默 RFCOMM 通道，断线瞬间实现毫秒级无感接管。
+    /// </summary>
+    private void OnSerialConnected(SerialOutputTarget source)
+    {
+        if (IsBluetoothSerialTarget(source))
+        {
+            CancelBluetoothReconnect();
+            return;
+        }
+
+        // 数据线连上，立即停止任何蓝牙自动重连等待
+        CancelBluetoothReconnect();
+
+        var connectedBt = Items.OfType<SerialOutputTarget>()
+            .Where(t => t != source && IsBluetoothSerialTarget(t) && t.Status == ConnectionStatus.Connected)
+            .ToList();
+
+        _ = Task.Run(async () =>
+        {
+            var token = _cancellationSource.Token;
+            if (connectedBt.Count > 0)
+            {
+                foreach (var bt in connectedBt)
+                {
+                    if (!_semaphores.TryGetValue(bt, out var sem))
+                        continue;
+
+                    await sem.WaitAsync(token);
+                    try
+                    {
+                        if (bt.Status == ConnectionStatus.Connected)
+                        {
+                            await DisconnectAsync(bt, token);
+                            Logger.Info("数据线 {0} 已重新连接，自动断开蓝牙 {1}", source.Identifier, bt.Identifier);
+                        }
+                    }
+                    finally
+                    {
+                        sem.Release();
+                    }
+                }
+
+                NotifyAlways("数据线已重新连接，已自动断开蓝牙避免双通道冲突");
+            }
+
+            if (_startupConnection.AutoFallbackToBluetoothOnUsbDisconnect)
+                await PrepareBluetoothStandbyAsync(source, token);
+        });
+    }
+
+    private async Task PrepareBluetoothStandbyAsync(SerialOutputTarget usbSource, CancellationToken appToken)
+    {
+        CancellationToken standbyToken;
+        lock (_standbyLock)
+        {
+            _standbyCts?.Cancel();
+            _standbyCts?.Dispose();
+            _standbyCts = CancellationTokenSource.CreateLinkedTokenSource(appToken);
+            standbyToken = _standbyCts.Token;
+        }
+
+        try
+        {
+            // 先预备好蓝牙目标与端口（即使不开热备，也能彻底省去断线瞬间 1 秒 WMI 扫描）
+            var btTarget = EnsureBluetoothTargetPrepared(usbSource);
+            if (btTarget == null)
+                return;
+
+            if (!_startupConnection.BluetoothHotStandbyEnabled)
+                return;
+
+            if (!SerialPortUtils.TryExtractBluetoothMac(btTarget.SelectedSerialPortDeviceId, out var btMac))
+                return;
+
+            // 已有同 MAC 的存活热备通道就不重复建连
+            lock (_standbyLock)
+            {
+                if (_standbyBtTransport != null && _standbyBtMac == btMac && _standbyBtTransport.CheckAlive())
+                    return;
+            }
+
+            // 等数据线稳定运行 1.5 秒再静默预热蓝牙热备；若刚断开过蓝牙（设备还在释放旧会话），3.5 秒后再补试一次
+            int[] standbyDelaysMs = [1500, 3500];
+            BluetoothRfcommTransport candidate = null;
+            for (var i = 0; i < standbyDelaysMs.Length; i++)
+            {
+                await Task.Delay(standbyDelaysMs[i], standbyToken);
+                if (usbSource.Status != ConnectionStatus.Connected || btTarget.Status == ConnectionStatus.Connected)
+                    return;
+
+                var options = btTarget.BuildTransportOptions();
+                var probe = new BluetoothRfcommTransport(btMac, options, allowAclResetOnRetry: false);
+                try
+                {
+                    probe.Open(standbyToken);
+                    candidate = probe;
+                    break;
+                }
+                catch (Exception e)
+                {
+                    probe.Dispose();
+                    if (i == standbyDelaysMs.Length - 1)
+                    {
+                        Logger.Info("蓝牙热备预连接未建立（{0}，可能设备固件不支持数据线与蓝牙并行，断线时将自动走快速冷切）：{1}",
+                            SerialPortUtils.FormatBluetoothMac(btMac), e.Message);
+                        return;
+                    }
+
+                    Logger.Debug("蓝牙热备首次预连接未就绪（{0}），3.5 秒后重试一次：{1}",
+                        SerialPortUtils.FormatBluetoothMac(btMac), e.Message);
+                }
+            }
+
+            if (candidate == null)
+                return;
+
+            if (standbyToken.IsCancellationRequested || usbSource.Status != ConnectionStatus.Connected || btTarget.Status == ConnectionStatus.Connected)
+            {
+                candidate.Dispose();
+                return;
+            }
+
+            BluetoothRfcommTransport replaced = null;
+            lock (_standbyLock)
+            {
+                replaced = _standbyBtTransport;
+                _standbyBtTransport = candidate;
+                _standbyBtMac = btMac;
+            }
+
+            replaced?.Dispose();
+            Logger.Info("蓝牙热备通道已就绪 [MAC: {0}, 目标: {1}]，数据线断开时可毫秒级无感接管",
+                SerialPortUtils.FormatBluetoothMac(btMac), btTarget.Identifier);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception e)
+        {
+            Logger.Debug(e, "准备蓝牙热备通道时发生异常");
+        }
+    }
+
+    private BluetoothRfcommTransport TakeLiveStandbyTransport(ulong expectedMac)
+    {
+        BluetoothRfcommTransport transport;
+        lock (_standbyLock)
+        {
+            if (_standbyBtTransport == null || _standbyBtMac != expectedMac)
+                return null;
+
+            transport = _standbyBtTransport;
+            _standbyBtTransport = null;
+            _standbyBtMac = 0;
+        }
+
+        if (transport.CheckAlive())
+            return transport;
+
+        transport.Dispose();
+        return null;
+    }
+
+    private void DisposeBluetoothStandby()
+    {
+        BluetoothRfcommTransport toDispose;
+        lock (_standbyLock)
+        {
+            _standbyCts?.Cancel();
+            _standbyCts?.Dispose();
+            _standbyCts = null;
+
+            toDispose = _standbyBtTransport;
+            _standbyBtTransport = null;
+            _standbyBtMac = 0;
+        }
+
+        toDispose?.Dispose();
+    }
+
+    private bool RefreshBluetoothTargetPort(SerialOutputTarget btTarget)
+    {
+        var ports = SerialPortUtils.EnumeratePorts();
+        var btPort = SerialPortUtils.FindBluetoothPort(ports, _startupConnection.BluetoothDeviceMatch);
+        if (btPort == null)
+            return false;
+
+        SelectSerialPort(btTarget, btPort);
+        Logger.Info("已将蓝牙目标 {0} 自动更新为当前已配对设备端口：{1}（{2}）",
+            btTarget.Identifier, btPort.PortName, btPort.DeviceID);
+        return true;
+    }
+
+    private SerialOutputTarget EnsureBluetoothTargetPrepared(SerialOutputTarget usbSource)
+    {
+        var btTarget = Items.OfType<SerialOutputTarget>()
+            .FirstOrDefault(t => t != usbSource && IsBluetoothSerialTarget(t));
+        if (btTarget != null)
+        {
+            // 若旧配置的蓝牙 MAC 已被取消配对（例如重配了 DKSJ-BT），自动切换到最新已配对的设备
+            if (SerialPortUtils.TryExtractBluetoothMac(btTarget.SelectedSerialPortDeviceId, out var existingMac)
+                && !SerialPortUtils.IsBluetoothDevicePaired(existingMac))
+            {
+                RefreshBluetoothTargetPort(btTarget);
+            }
+            return btTarget;
+        }
+
+        var ports = SerialPortUtils.EnumeratePorts();
+        var btPort = SerialPortUtils.FindBluetoothPort(ports, _startupConnection.BluetoothDeviceMatch);
+        if (btPort == null)
+            return null;
+
+        btTarget = GetOrAddBluetoothTarget();
+        if (btTarget == null)
+            return null;
+
+        SelectSerialPort(btTarget, btPort);
+        SetAutoConnect(btTarget, false);
+        return btTarget;
+    }
+
+    private async Task FailoverUsbToBluetoothAsync(SerialOutputTarget usbSource, string reason, CancellationToken token)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            // 1. 优先复用已预备好的蓝牙目标（0ms）；否则即时枚举并准备蓝牙目标
+            var btTarget = EnsureBluetoothTargetPrepared(usbSource);
+            if (btTarget == null)
+            {
+                Logger.Warn("数据线断开自动切蓝牙：未找到匹配「{0}」的已配对蓝牙串口", _startupConnection.BluetoothDeviceMatch);
+                NotifyAlways($"数据线已断开，但未找到匹配「{_startupConnection.BluetoothDeviceMatch}」的蓝牙串口");
+                return;
+            }
+
+            if (btTarget.Status == ConnectionStatus.Connected)
+            {
+                NotifyAlways($"数据线已断开，当前已由蓝牙 {btTarget.Identifier} 接管");
+                return;
+            }
+
+            // 2. 优先尝试热备零握手秒切（< 50ms，无需等待蓝牙物理握手）
+            if (SerialPortUtils.TryExtractBluetoothMac(btTarget.SelectedSerialPortDeviceId, out var btMac))
+            {
+                var liveStandby = TakeLiveStandbyTransport(btMac);
+                if (liveStandby != null)
+                {
+                    btTarget.AttachPreopenedTransport(liveStandby, skipStartupRamp: true);
+                    if (await TryConnectAsync(btTarget, token, ConnectionType.AutoConnect))
+                    {
+                        var portLabel = btTarget.SelectedSerialPort?.PortName ?? btTarget.Identifier;
+                        Logger.Info("数据线断开后已通过蓝牙热备无感接管 {0}（{1}），耗时 {2:F0}ms",
+                            btTarget.Identifier, portLabel, sw.Elapsed.TotalMilliseconds);
+                        NotifyAlways($"数据线已断开，已无感切换至蓝牙（{portLabel} · {sw.Elapsed.TotalMilliseconds:F0}ms）");
+                        return;
+                    }
+                }
+            }
+
+            // 3. 热备未命中时走极速冷切（跳过 AutoConnect 250ms 等待、DTR 200ms 等待与 1s 缓升）
+            NotifyAlways("数据线连接中断，正在快速切换至蓝牙模式…");
+            int[] retryDelaysMs = [0, 1000, 1500, 2000, 2500];
+            for (var attempt = 0; attempt < retryDelaysMs.Length; attempt++)
+            {
+                if (retryDelaysMs[attempt] > 0)
+                    await Task.Delay(retryDelaysMs[attempt], token);
+
+                if (usbSource.Status == ConnectionStatus.Connected)
+                {
+                    Logger.Info("数据线 {0} 已恢复连接，取消自动切蓝牙", usbSource.Identifier);
+                    return;
+                }
+
+                if (btTarget.Status == ConnectionStatus.Connected)
+                    return;
+
+                btTarget.MarkNextConnectAsFastFailover();
+                Logger.Info("数据线断开自动切蓝牙：第 {0}/{1} 次尝试连接 {2}（{3}）",
+                    attempt + 1, retryDelaysMs.Length, btTarget.Identifier, btTarget.SelectedSerialPort?.PortName ?? btTarget.SelectedSerialPortDeviceId);
+
+                if (await TryConnectAsync(btTarget, token, ConnectionType.AutoConnect))
+                {
+                    var portLabel = btTarget.SelectedSerialPort?.PortName ?? btTarget.Identifier;
+                    Logger.Info("数据线断开后已自动切换至蓝牙 {0}（{1}），总耗时 {2:F0}ms",
+                        btTarget.Identifier, portLabel, sw.Elapsed.TotalMilliseconds);
+                    NotifyAlways($"数据线已断开，已自动切换至蓝牙（{portLabel}）");
+                    return;
+                }
+            }
+
+            Logger.Warn("数据线断开自动切蓝牙：连续 {0} 次尝试均未连上 {1}", retryDelaysMs.Length, btTarget.Identifier);
+            NotifyAlways("数据线已断开，自动切换蓝牙未成功（若设备已关机，请开机后重试）");
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception e)
+        {
+            Logger.Warn(e, "数据线断开自动切换蓝牙过程异常");
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _usbFailoverRunning, 0);
         }
     }
 
@@ -578,7 +1099,7 @@ internal sealed class OutputTargetViewModel : Conductor<IOutputTarget>.Collectio
                 if (target != null)
                     return;
 
-                AddItem(typeof(SerialOutputTarget));
+                AddItem(typeof(SerialOutputTarget), activate: false);
                 target = Items.OfType<SerialOutputTarget>().LastOrDefault();
             }
             catch (Exception e)
@@ -618,7 +1139,7 @@ internal sealed class OutputTargetViewModel : Conductor<IOutputTarget>.Collectio
                 target = Items.FirstOrDefault(x => x != null && x.GetType() == type);
                 if (target == null)
                 {
-                    AddItem(type);
+                    AddItem(type, activate: false);
                     target = Items.FirstOrDefault(x => x != null && x.GetType() == type);
                     wasCreated = true;
                 }
@@ -722,14 +1243,21 @@ internal sealed class OutputTargetViewModel : Conductor<IOutputTarget>.Collectio
         {
             await _semaphores[target].WaitAsync(token);
             if (target.Status == ConnectionStatus.Disconnected)
+            {
+                _suppressedAutoConnectTargets.TryRemove(target, out _);
                 await ConnectAsync(target, ConnectionType.Manual, token);
+            }
             _semaphores[target].Release();
         });
         s.RegisterAction($"{target.Identifier}::Connection::Disconnect", async () =>
         {
             await _semaphores[target].WaitAsync(token);
             if (target.Status == ConnectionStatus.Connected)
+            {
+                if (target is VirtualOutputTarget)
+                    _suppressedAutoConnectTargets[target] = 0;
                 await DisconnectAsync(target, token);
+            }
             _semaphores[target].Release();
         });
         #endregion
@@ -755,6 +1283,13 @@ internal sealed class OutputTargetViewModel : Conductor<IOutputTarget>.Collectio
         if (_semaphores != null)
             foreach (var (_, semaphore) in _semaphores)
                 semaphore.Dispose();
+
+        CancelBluetoothReconnect();
+        DisposeBluetoothStandby();
+
+        _virtualTarget?.Dispose();
+        _virtualTarget = null;
+        _virtualTargetSemaphore?.Dispose();
 
         _cancellationSource?.Dispose();
         _scanIntervalSemaphore?.Dispose();

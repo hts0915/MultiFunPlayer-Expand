@@ -168,9 +168,10 @@ internal sealed class AudioMotionGenerator
             ? 0.0
             : Lerp(options.MinBpm, options.MaxBpm, Math.Pow(energy, 0.85));
 
+        var strokeMult = Math.Clamp(options.StrokeMultiplier, 0.5, 3.0);
         var targetAmp = frame.IsSilent
             ? 0.0
-            : Lerp(options.MinAmplitude, options.MaxAmplitude, Math.Pow(frame.Envelope, 0.8));
+            : Math.Clamp(Lerp(options.MinAmplitude, options.MaxAmplitude, Math.Pow(frame.Envelope, 0.8)) * strokeMult, 0.0, 1.0);
 
         var speedTau = targetBpm > _currentBpm ? 0.08 : (0.20 + (options.Smoothness * 0.45));
         _currentBpm += (targetBpm - _currentBpm) * (1.0 - Math.Exp(-dt / speedTau));
@@ -218,9 +219,13 @@ internal sealed class AudioMotionGenerator
     {
         _currentStrokeDisplayName = "音量包络跟随";
 
+        var strokeMult = Math.Clamp(options.StrokeMultiplier, 0.5, 3.0);
         var env = frame.IsSilent ? 0.0 : frame.Envelope;
-        var ampSpan = Math.Clamp(options.MaxAmplitude, 0.1, 1.0);
-        _currentAmplitude = env * ampSpan;
+        var scaledEnv = Math.Clamp(env * strokeMult, 0.0, 1.0);
+        var ampSpan = Math.Clamp(options.MaxAmplitude * Math.Max(1.0, Math.Min(1.35, strokeMult)), 0.1, 1.0);
+        if (strokeMult < 1.0)
+            ampSpan = Math.Clamp(options.MaxAmplitude * strokeMult, 0.05, 1.0);
+        _currentAmplitude = scaledEnv * ampSpan;
 
         // 持续发声时加一点非常轻柔的呼吸微摆，避免声音稳定时机械完全僵死在一个点
         var breathHz = 0.35 + (env * 1.1);
@@ -232,8 +237,8 @@ internal sealed class AudioMotionGenerator
         var baseCenter = 0.5;
         var minPos = Math.Clamp(baseCenter - (ampSpan * 0.5), 0.02, 0.95);
         var maxPos = Math.Clamp(baseCenter + (ampSpan * 0.5), minPos + 0.05, 0.98);
-        var microBreath = env > 0.04 ? Math.Sin(_secondaryPhase) * 0.055 * env * ampSpan : 0.0;
-        var l0Target = Math.Clamp(Lerp(minPos, maxPos, env) + microBreath, 0, 1);
+        var microBreath = env > 0.04 ? Math.Sin(_secondaryPhase) * 0.055 * scaledEnv * ampSpan : 0.0;
+        var l0Target = Math.Clamp(Lerp(minPos, maxPos, scaledEnv) + microBreath, 0, 1);
 
         var result = new Dictionary<DeviceAxis, double>(enabledAxes.Count);
         foreach (var axis in enabledAxes)
@@ -247,28 +252,28 @@ internal sealed class AudioMotionGenerator
             else if (name == "R0")
             {
                 // 扭转随中频/高频柔缓左右摆动
-                var sway = Math.Sin(_secondaryPhase * 0.7) * 0.32 * env * ampSpan;
+                var sway = Math.Sin(_secondaryPhase * 0.7) * 0.32 * scaledEnv * ampSpan;
                 value = 0.5 + sway;
             }
             else if (name == "R1")
             {
-                var sway = Math.Cos(_secondaryPhase * 0.55) * 0.28 * env * ampSpan;
+                var sway = Math.Cos(_secondaryPhase * 0.55) * 0.28 * scaledEnv * ampSpan;
                 value = 0.5 + sway;
             }
             else if (name == "R2")
             {
-                var sway = Math.Sin((_secondaryPhase * 0.85) + 0.8) * 0.30 * env * ampSpan;
+                var sway = Math.Sin((_secondaryPhase * 0.85) + 0.8) * 0.30 * scaledEnv * ampSpan;
                 value = 0.5 + sway;
             }
             else if (name is "L1" or "L2")
             {
                 var phaseOffset = name == "L1" ? 0.4 : 1.7;
-                value = 0.5 + (Math.Sin((_secondaryPhase * 0.6) + phaseOffset) * 0.22 * env * ampSpan);
+                value = 0.5 + (Math.Sin((_secondaryPhase * 0.6) + phaseOffset) * 0.22 * scaledEnv * ampSpan);
             }
             else
             {
                 // V0/A0 等标量轴直接跟随包络
-                value = Math.Clamp(env * ampSpan, 0, 1);
+                value = Math.Clamp(scaledEnv * ampSpan, 0, 1);
             }
 
             result[axis] = Math.Clamp(value, 0, 1);
@@ -288,8 +293,9 @@ internal sealed class AudioMotionGenerator
         // 触发新半行程：交替上下，幅度随瞬态强度变化，速度受 MaxBpm 保护
         if (frame.BeatTriggered)
         {
+            var strokeMult = Math.Clamp(options.StrokeMultiplier, 0.5, 3.0);
             var strength = Math.Clamp(Math.Max(frame.BeatStrength, frame.Envelope), 0.15, 1.0);
-            var amp = Lerp(options.MinAmplitude, options.MaxAmplitude, strength);
+            var amp = Math.Clamp(Lerp(options.MinAmplitude, options.MaxAmplitude, strength) * strokeMult, 0.05, 1.0);
             _currentAmplitude = amp;
 
             var halfSpan = amp * 0.5;

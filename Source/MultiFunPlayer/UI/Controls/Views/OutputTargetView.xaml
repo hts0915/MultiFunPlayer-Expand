@@ -504,6 +504,75 @@
                     </StackPanel>
                 </StackPanel>
             </Border>
+
+            <!-- 3D 模拟器：搬到最右侧界面，默认展开可随时查看，连接/断开虚拟设备时自动弹开和关闭独立置顶窗口 -->
+            <Border Margin="10 0 10 10"
+                    Background="{DynamicResource MaterialDesignToolBarBackground}"
+                    BorderThickness="1.5"
+                    CornerRadius="4"
+                    ClipToBounds="True">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="BorderBrush" Value="Transparent"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding OsrSimulator.IsVirtualDeviceConnected}" Value="True">
+                                <Setter Property="BorderBrush" Value="#43A047"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <Expander Style="{StaticResource MaterialDesignToolBarExpander}"
+                          Background="Transparent"
+                          IsExpanded="False">
+                    <Expander.Header>
+                        <DockPanel Margin="10 2 0 2" LastChildFill="True">
+                            <StackPanel DockPanel.Dock="Left"
+                                        VerticalAlignment="Center"
+                                        Orientation="Horizontal">
+                                <material:PackIcon Width="16"
+                                                   Height="16"
+                                                   Margin="0 0 6 0"
+                                                   VerticalAlignment="Center"
+                                                   Kind="CubeOutline"/>
+                                <TextBlock VerticalAlignment="Center"
+                                           FontWeight="SemiBold"
+                                           Text="3D 模拟器"/>
+                            </StackPanel>
+
+                            <Button DockPanel.Dock="Right"
+                                    MinWidth="52"
+                                    Margin="4 0 0 0"
+                                    Padding="8 2"
+                                    VerticalAlignment="Center"
+                                    Style="{StaticResource MaterialDesignFlatButton}"
+                                    Click="{s:Action OnToggleOsrSimulatorVirtualDevice}"
+                                    Content="{Binding OsrSimulator.VirtualToggleButtonText, Mode=OneWay}"
+                                    ToolTip="连接虚拟设备时自动弹出独立 3D 模拟器窗口，断开时自动关闭"/>
+
+                            <Border DockPanel.Dock="Right"
+                                    Margin="6 0 0 0"
+                                    Padding="6 1"
+                                    VerticalAlignment="Center"
+                                    Background="{Binding OsrSimulator.StatusBadgeBrush, Mode=OneWay}"
+                                    CornerRadius="8">
+                                <TextBlock FontSize="10"
+                                           FontWeight="SemiBold"
+                                           Foreground="White"
+                                           Text="{Binding OsrSimulator.StatusBadgeText, Mode=OneWay}"/>
+                            </Border>
+
+                            <TextBlock Margin="8 0 0 0"
+                                       VerticalAlignment="Center"
+                                       FontSize="11"
+                                       Opacity="0.65"
+                                       Text="{Binding OsrSimulator.RateText, Mode=OneWay}"
+                                       TextTrimming="CharacterEllipsis"/>
+                        </DockPanel>
+                    </Expander.Header>
+
+                    <ContentControl s:View.Model="{Binding OsrSimulator}"/>
+                </Expander>
+            </Border>
         </StackPanel>
     </material:Card>
 </UserControl>

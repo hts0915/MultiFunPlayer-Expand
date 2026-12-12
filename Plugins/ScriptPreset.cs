@@ -494,6 +494,12 @@ public class ScriptPreset : PluginBase
                     continue;
 
                 var sourceName = propertyName[..^"::Connection::Status".Length];
+
+                // 输出目标统一使用 "{Name}/{InstanceIndex}"（如 Serial/0、UDP/0、虚拟设备/0），
+                // 内置脚本播放列表为 Internal，它们都不是外部视频播放器媒体源，绝不能触发自动重连
+                if (sourceName.Contains('/') || string.Equals(sourceName, "Internal", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
                 try
                 {
                     if (ReadProperty<ConnectionStatus>(propertyName) == ConnectionStatus.Connected)

@@ -98,8 +98,12 @@ internal partial class OsrSimulatorView : UserControl
         if (_webView == null)
             return;
 
-        // 模态弹窗打开时暂时隐藏标准 WebView2 HWND，防止遮挡设置/帮助等弹窗
-        _webView.Visibility = IsVisible && !DialogHelper.IsAnyDialogOpen
+        // 仅主窗口内的内嵌视图受主窗口模态弹窗遮挡影响；独立弹出的 3D 模拟器窗口保持正常显示
+        var isInMainWindow = Application.Current?.MainWindow is { } mainWin
+            && ReferenceEquals(Window.GetWindow(this), mainWin);
+        var hideForDialog = isInMainWindow && DialogHelper.IsAnyDialogOpen;
+
+        _webView.Visibility = IsVisible && !hideForDialog
             ? Visibility.Visible
             : Visibility.Hidden;
     }
@@ -108,6 +112,32 @@ internal partial class OsrSimulatorView : UserControl
     {
         if (_frameTimer.IsEnabled)
             _frameTimer.Stop();
+    }
+
+    public void DisposeWebView()
+    {
+        if (_frameTimer.IsEnabled)
+            _frameTimer.Stop();
+        DialogHelper.DialogOpenChanged -= HandleDialogOpenChanged;
+        if (_boundVm != null)
+        {
+            _boundVm.WebMessageRequested -= HandleWebMessageRequested;
+            _boundVm = null;
+        }
+        if (_webView != null)
+        {
+            try
+            {
+                if (_webView.CoreWebView2 != null)
+                    _webView.CoreWebView2.WebMessageReceived -= HandleCoreWebMessageReceived;
+                WebViewHost.Children.Remove(_webView);
+                _webView.Dispose();
+            }
+            catch { }
+            _webView = null;
+            _coreReady = false;
+            _initStarted = false;
+        }
     }
 
     private async Task InitializeWebViewAsync()

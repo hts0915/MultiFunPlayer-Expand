@@ -41,6 +41,13 @@ internal sealed class AudioReactiveViewModel : Screen, IHandle<SettingsMessage>,
     public ObservableCollection<AudioProcessDescriptor> AudioProcesses { get; } = [];
     public List<AudioAxisOption> AxisOptions { get; } = [];
     public IReadOnlyList<AudioStrokeChoice> StrokeChoices { get; }
+    public List<AudioBandRowViewModel> BandRows { get; } =
+    [
+        new(AudioBandFocus.BassBeat, "低音鼓点", "20–160Hz", CreateFrozenBrush(0x3F, 0x51, 0xB5)),
+        new(AudioBandFocus.VoiceAsmr, "人声 / ASMR", "150–3.5kHz", CreateFrozenBrush(0x00, 0x89, 0x7B)),
+        new(AudioBandFocus.TrebleBreath, "高频气声", "2–8kHz", CreateFrozenBrush(0xFB, 0x8C, 0x00)),
+        new(AudioBandFocus.FullBalanced, "全频综合", "60–4kHz", CreateFrozenBrush(0x7E, 0x57, 0xC2)),
+    ];
 
     public IReadOnlyList<AudioChoiceItem<AudioCaptureSourceKind>> SourceKindChoices { get; } =
     [
@@ -76,6 +83,16 @@ internal sealed class AudioReactiveViewModel : Screen, IHandle<SettingsMessage>,
     public string SelectedStrokeKey { get; set; } = "orbit-tease";
     public bool AutoCycleStroke { get; set; } = true;
 
+    public List<AudioMultiplierPreset> StrokeMultiplierPresets { get; } =
+    [
+        new(1.0, "1.0x"),
+        new(1.25, "1.25x"),
+        new(1.5, "1.5x"),
+        new(2.0, "2.0x"),
+        new(2.5, "2.5x"),
+        new(3.0, "3.0x"),
+    ];
+
     public double Sensitivity { get; set; } = 1.15;
     public double NoiseGate { get; set; } = 0.06;
     public double Smoothness { get; set; } = 0.55;
@@ -83,18 +100,30 @@ internal sealed class AudioReactiveViewModel : Screen, IHandle<SettingsMessage>,
     public double MaxBpm { get; set; } = 105.0;
     public double MinAmplitude { get; set; } = 0.18;
     public double MaxAmplitude { get; set; } = 0.85;
+    public double StrokeMultiplier { get; set; } = 1.0;
     public int BeatCooldownMs { get; set; } = 220;
     public bool EnableAgc { get; set; } = true;
     public bool AutoYield { get; set; } = true;
+    public bool AutoBestBand { get; set; }
 
     // 实时遥测（20Hz 更新）
     public double BassPercent { get; private set; }
     public double MidPercent { get; private set; }
     public double TreblePercent { get; private set; }
     public double EnvelopePercent { get; private set; }
+    public double ActualDeviceStrokePercent { get; private set; }
     public bool BeatPulse { get; private set; }
     public double CurrentBpm { get; private set; }
     public double CurrentAmplitudePercent { get; private set; }
+    public AudioBandFocus ActiveBandFocus { get; private set; } = AudioBandFocus.VoiceAsmr;
+    public AudioBandFocus? BestStrokeBand { get; private set; }
+    public double BestStrokePercent { get; private set; }
+    public string BestStrokeSummaryText => !IsEnabled
+        ? "开启后实时对比各频段对设备的实际行程"
+        : BestStrokeBand.HasValue
+            ? $"最大行程：{FormatBandShortName(BestStrokeBand.Value)}（预计行程 {BestStrokePercent:0}%）"
+            : "最大行程：等待音频信号…";
+    public bool CanSwitchToBestBand => IsEnabled && !AutoBestBand && BestStrokeBand.HasValue && BestStrokeBand.Value != ActiveBandFocus;
     public string ActiveStrokeName { get; private set; } = "环绕挑逗";
     public string ActiveSourceDescription { get; private set; } = "默认系统输出";
     public string LastError { get; private set; }
@@ -115,6 +144,7 @@ internal sealed class AudioReactiveViewModel : Screen, IHandle<SettingsMessage>,
     public string NoiseGateText => $"{NoiseGate * 100:0}%";
     public string SmoothnessText => $"{Smoothness * 100:0}%";
     public string AmplitudeRangeText => $"{MinAmplitude * 100:0}% – {MaxAmplitude * 100:0}%";
+    public string StrokeMultiplierText => $"{StrokeMultiplier:F2}x";
     public string BpmRangeText => $"{MinBpm:0} – {MaxBpm:0} BPM";
     public string LiveMotionText => !IsEnabled
         ? "开启后实时分析电脑音频并驱动所选轴"
@@ -128,6 +158,8 @@ internal sealed class AudioReactiveViewModel : Screen, IHandle<SettingsMessage>,
             .ToList();
 
         RebuildAxisOptions(["L0", "R0", "R1", "R2"]);
+        SyncActiveBandRowHighlight();
+        SyncStrokeMultiplierPresetHighlight();
         RefreshAudioSources();
 
         eventAggregator.Subscribe(this);
@@ -183,7 +215,36 @@ internal sealed class AudioReactiveViewModel : Screen, IHandle<SettingsMessage>,
     }
 
     public void OnMotionModeChanged() => PushOptionsHotUpdate();
-    public void OnBandFocusChanged() => PushOptionsHotUpdate();
+    public void OnBandFocusChanged()
+    {
+        if (!AutoBestBand)
+            ActiveBandFocus = BandFocus;
+        SyncActiveBandRowHighlight();
+        NotifyOfPropertyChange(nameof(CanSwitchToBestBand));
+        PushOptionsHotUpdate();
+    }
+
+    public void OnAutoBestBandChanged()
+    {
+        if (!AutoBestBand)
+            ActiveBandFocus = BandFocus;
+        SyncActiveBandRowHighlight();
+        NotifyOfPropertyChange(nameof(CanSwitchToBestBand));
+        PushOptionsHotUpdate();
+    }
+
+    public void OnSelectBandRow(AudioBandFocus band)
+    {
+        if (AutoBestBand)
+            AutoBestBand = false;
+        BandFocus = band;
+    }
+
+    public void OnSwitchToBestBand()
+    {
+        if (BestStrokeBand.HasValue)
+            BandFocus = BestStrokeBand.Value;
+    }
     public void OnSelectedStrokeKeyChanged() => PushOptionsHotUpdate();
     public void OnAutoCycleStrokeChanged() => PushOptionsHotUpdate();
     public void OnSensitivityChanged() => PushOptionsHotUpdate();
@@ -216,6 +277,23 @@ internal sealed class AudioReactiveViewModel : Screen, IHandle<SettingsMessage>,
         if (MinAmplitude > MaxAmplitude - 0.05)
             MinAmplitude = Math.Max(0.05, MaxAmplitude - 0.05);
         PushOptionsHotUpdate();
+    }
+
+    public void OnStrokeMultiplierChanged()
+    {
+        SyncStrokeMultiplierPresetHighlight();
+        PushOptionsHotUpdate();
+    }
+
+    public void OnSelectStrokeMultiplier(double multiplier)
+    {
+        StrokeMultiplier = Math.Clamp(multiplier, 0.5, 3.0);
+    }
+
+    private void SyncStrokeMultiplierPresetHighlight()
+    {
+        foreach (var p in StrokeMultiplierPresets)
+            p.IsSelected = Math.Abs(p.Value - StrokeMultiplier) < 0.03;
     }
 
     public void OnBeatCooldownMsChanged() => PushOptionsHotUpdate();
@@ -399,9 +477,11 @@ internal sealed class AudioReactiveViewModel : Screen, IHandle<SettingsMessage>,
             MaxBpm = MaxBpm,
             MinAmplitude = MinAmplitude,
             MaxAmplitude = MaxAmplitude,
+            StrokeMultiplier = StrokeMultiplier,
             BeatCooldownMs = BeatCooldownMs,
             EnableAgc = EnableAgc,
             AutoYield = AutoYield,
+            AutoBestBand = AutoBestBand,
             EnabledAxes = selectedAxes,
         };
     }
@@ -420,9 +500,29 @@ internal sealed class AudioReactiveViewModel : Screen, IHandle<SettingsMessage>,
             MidPercent = Math.Clamp(telemetry.MidLevel * 100.0, 0, 100);
             TreblePercent = Math.Clamp(telemetry.TrebleLevel * 100.0, 0, 100);
             EnvelopePercent = Math.Clamp(telemetry.EnvelopeLevel * 100.0, 0, 100);
+            ActualDeviceStrokePercent = Math.Clamp(telemetry.ActualDeviceStroke * 100.0, 0, 100);
             BeatPulse = telemetry.BeatPulse;
             CurrentBpm = telemetry.CurrentBpm;
             CurrentAmplitudePercent = Math.Clamp(telemetry.CurrentAmplitude * 100.0, 0, 100);
+            ActiveBandFocus = telemetry.ActiveBandFocus;
+            BestStrokeBand = telemetry.BestStrokeBand;
+            BestStrokePercent = Math.Clamp(telemetry.BestStrokeAmount * 100.0, 0, 100);
+            if (telemetry.BandStrokeMetrics != null && telemetry.BandStrokeMetrics.Count > 0)
+            {
+                foreach (var metric in telemetry.BandStrokeMetrics)
+                {
+                    var row = BandRows.FirstOrDefault(r => r.Band == metric.Band);
+                    if (row != null)
+                    {
+                        row.LevelPercent = Math.Clamp(metric.Level * 100.0, 0, 100);
+                        row.EstimatedStrokePercent = Math.Clamp(metric.EstimatedDeviceStroke * 100.0, 0, 100);
+                        row.IsBestStroke = metric.IsBestStroke;
+                        row.IsActiveBand = metric.IsActiveBand;
+                    }
+                }
+            }
+            NotifyOfPropertyChange(nameof(BestStrokeSummaryText));
+            NotifyOfPropertyChange(nameof(CanSwitchToBestBand));
             ActiveStrokeName = string.IsNullOrWhiteSpace(telemetry.ActiveStrokeName) ? "待机" : telemetry.ActiveStrokeName;
             ActiveSourceDescription = telemetry.SourceDescription;
             LastError = telemetry.LastError;
@@ -478,6 +578,19 @@ internal sealed class AudioReactiveViewModel : Screen, IHandle<SettingsMessage>,
         MidPercent = 0;
         TreblePercent = 0;
         EnvelopePercent = 0;
+        ActualDeviceStrokePercent = 0;
+        BestStrokeBand = null;
+        BestStrokePercent = 0;
+        ActiveBandFocus = BandFocus;
+        foreach (var row in BandRows)
+        {
+            row.LevelPercent = 0;
+            row.EstimatedStrokePercent = 0;
+            row.IsBestStroke = false;
+            row.IsActiveBand = row.Band == BandFocus;
+        }
+        NotifyOfPropertyChange(nameof(BestStrokeSummaryText));
+        NotifyOfPropertyChange(nameof(CanSwitchToBestBand));
         BeatPulse = false;
         CurrentBpm = 0;
         CurrentAmplitudePercent = 0;
@@ -487,6 +600,20 @@ internal sealed class AudioReactiveViewModel : Screen, IHandle<SettingsMessage>,
         TabStatusContent = string.Empty;
         TabStatusForeground = IdleBrush;
     }
+
+    private void SyncActiveBandRowHighlight()
+    {
+        foreach (var row in BandRows)
+            row.IsActiveBand = row.Band == ActiveBandFocus;
+    }
+
+    private static string FormatBandShortName(AudioBandFocus band) => band switch
+    {
+        AudioBandFocus.BassBeat => "低音鼓点 (20–160Hz)",
+        AudioBandFocus.TrebleBreath => "高频气声 (2–8kHz)",
+        AudioBandFocus.FullBalanced => "全频综合 (60–4kHz)",
+        _ => "人声 / ASMR (150–3.5kHz)",
+    };
 
     private void RebuildAxisOptions(IEnumerable<string> selectedNames)
     {
@@ -554,9 +681,11 @@ internal sealed class AudioReactiveViewModel : Screen, IHandle<SettingsMessage>,
                 [nameof(MaxBpm)] = MaxBpm,
                 [nameof(MinAmplitude)] = MinAmplitude,
                 [nameof(MaxAmplitude)] = MaxAmplitude,
+                [nameof(StrokeMultiplier)] = StrokeMultiplier,
                 [nameof(BeatCooldownMs)] = BeatCooldownMs,
                 [nameof(EnableAgc)] = EnableAgc,
                 [nameof(AutoYield)] = AutoYield,
+                [nameof(AutoBestBand)] = AutoBestBand,
                 ["EnabledAxes"] = new JArray(AxisOptions.Where(a => a.IsSelected).Select(a => a.AxisName)),
             };
             message.Settings[key] = obj;
@@ -597,12 +726,20 @@ internal sealed class AudioReactiveViewModel : Screen, IHandle<SettingsMessage>,
                     MinAmplitude = Math.Clamp(minAmpTok.Value<double>(), 0.05, 1.0);
                 if (obj.TryGetValue(nameof(MaxAmplitude), out var maxAmpTok))
                     MaxAmplitude = Math.Clamp(maxAmpTok.Value<double>(), 0.10, 1.0);
+                if (obj.TryGetValue(nameof(StrokeMultiplier), out var multTok))
+                    StrokeMultiplier = Math.Clamp(multTok.Value<double>(), 0.5, 3.0);
+                SyncStrokeMultiplierPresetHighlight();
                 if (obj.TryGetValue(nameof(BeatCooldownMs), out var cdTok))
                     BeatCooldownMs = Math.Clamp(cdTok.Value<int>(), 80, 1500);
                 if (obj.TryGetValue(nameof(EnableAgc), out var agcTok))
                     EnableAgc = agcTok.Value<bool>();
                 if (obj.TryGetValue(nameof(AutoYield), out var yieldTok))
                     AutoYield = yieldTok.Value<bool>();
+                if (obj.TryGetValue(nameof(AutoBestBand), out var autoBandTok))
+                    AutoBestBand = autoBandTok.Value<bool>();
+
+                ActiveBandFocus = BandFocus;
+                SyncActiveBandRowHighlight();
 
                 if (obj["EnabledAxes"] is JArray axesArr && axesArr.Count > 0)
                     RebuildAxisOptions(axesArr.Values<string>().Where(s => !string.IsNullOrWhiteSpace(s)));
@@ -644,6 +781,40 @@ internal sealed class AudioReactiveViewModel : Screen, IHandle<SettingsMessage>,
 
 internal sealed record AudioChoiceItem<T>(T Value, string Label);
 internal sealed record AudioStrokeChoice(string Key, string Label);
+
+internal sealed class AudioMultiplierPreset : PropertyChangedBase
+{
+    public double Value { get; }
+    public string Label { get; }
+    public bool IsSelected { get; set; }
+
+    public AudioMultiplierPreset(double value, string label)
+    {
+        Value = value;
+        Label = label;
+    }
+}
+
+internal sealed class AudioBandRowViewModel : PropertyChangedBase
+{
+    public AudioBandFocus Band { get; }
+    public string Name { get; }
+    public string RangeText { get; }
+    public Brush AccentBrush { get; }
+
+    public double LevelPercent { get; set; }
+    public double EstimatedStrokePercent { get; set; }
+    public bool IsBestStroke { get; set; }
+    public bool IsActiveBand { get; set; }
+
+    public AudioBandRowViewModel(AudioBandFocus band, string name, string rangeText, Brush accentBrush)
+    {
+        Band = band;
+        Name = name;
+        RangeText = rangeText;
+        AccentBrush = accentBrush;
+    }
+}
 
 internal sealed class AudioAxisOption : PropertyChangedBase
 {

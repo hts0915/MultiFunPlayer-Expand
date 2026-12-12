@@ -99,6 +99,9 @@ internal sealed class AudioReactiveOptions
     /// <summary>最大行程幅度（0.10 ~ 1.0）。</summary>
     public double MaxAmplitude { get; set; } = 0.85;
 
+    /// <summary>行程扩大倍率（0.5 ~ 3.0，默认 1.0），在不改变灵敏度与 BPM 的前提下直接放大设备运动行程。</summary>
+    public double StrokeMultiplier { get; set; } = 1.0;
+
     /// <summary>鼓点/瞬态触发最小防抖间隔（毫秒）。</summary>
     public int BeatCooldownMs { get; set; } = 220;
 
@@ -107,6 +110,9 @@ internal sealed class AudioReactiveOptions
 
     /// <summary>有视频脚本 / AI 控制 / Buttplug / 其他插件接管时自动让位，停止后自动恢复。</summary>
     public bool AutoYield { get; set; } = true;
+
+    /// <summary>自动切换到当前能让设备产生最大行程的频段（带防抖滞回）。</summary>
+    public bool AutoBestBand { get; set; }
 
     /// <summary>参与律动驱动的轴名列表。</summary>
     public List<string> EnabledAxes { get; set; } = ["L0", "R0", "R1", "R2"];
@@ -128,12 +134,32 @@ internal sealed class AudioReactiveOptions
         MaxBpm = Math.Clamp(Math.Max(MaxBpm, MinBpm + 1.0), 10.0, 260.0),
         MinAmplitude = Math.Clamp(MinAmplitude, 0.05, 1.0),
         MaxAmplitude = Math.Clamp(Math.Max(MaxAmplitude, MinAmplitude), 0.10, 1.0),
+        StrokeMultiplier = Math.Clamp(StrokeMultiplier, 0.5, 3.0),
         BeatCooldownMs = Math.Clamp(BeatCooldownMs, 80, 1500),
         EnableAgc = EnableAgc,
         AutoYield = AutoYield,
+        AutoBestBand = AutoBestBand,
         EnabledAxes = EnabledAxes?.Where(a => !string.IsNullOrWhiteSpace(a)).Distinct(StringComparer.OrdinalIgnoreCase).ToList() ?? ["L0"],
     };
 }
+
+internal readonly record struct AudioBandAnalysis(
+    AudioBandFocus Band,
+    double Level,
+    double FocusLevel,
+    double Envelope,
+    double Flux,
+    double BeatStrength,
+    bool BeatTriggered,
+    bool IsSilent,
+    double AgcGain);
+
+internal readonly record struct AudioBandStrokeMetric(
+    AudioBandFocus Band,
+    double Level,
+    double EstimatedDeviceStroke,
+    bool IsBestStroke,
+    bool IsActiveBand);
 
 internal readonly record struct AudioAnalysisFrame(
     double TotalLevel,
@@ -146,7 +172,9 @@ internal readonly record struct AudioAnalysisFrame(
     double BeatStrength,
     bool BeatTriggered,
     bool IsSilent,
-    double AgcGain);
+    double AgcGain,
+    double FullLevel = 0.0,
+    IReadOnlyDictionary<AudioBandFocus, AudioBandAnalysis> BandAnalyses = null);
 
 internal sealed class AudioReactiveTelemetry
 {
@@ -158,11 +186,17 @@ internal sealed class AudioReactiveTelemetry
     public string ActiveStrokeName { get; init; } = string.Empty;
     public double CurrentBpm { get; init; }
     public double CurrentAmplitude { get; init; }
+    public double ActualDeviceStroke { get; init; }
     public double BassLevel { get; init; }
     public double MidLevel { get; init; }
     public double TrebleLevel { get; init; }
+    public double FullLevel { get; init; }
     public double EnvelopeLevel { get; init; }
     public bool BeatPulse { get; init; }
+    public AudioBandFocus ActiveBandFocus { get; init; } = AudioBandFocus.VoiceAsmr;
+    public AudioBandFocus? BestStrokeBand { get; init; }
+    public double BestStrokeAmount { get; init; }
+    public IReadOnlyList<AudioBandStrokeMetric> BandStrokeMetrics { get; init; } = [];
     public string LastError { get; init; }
 }
 

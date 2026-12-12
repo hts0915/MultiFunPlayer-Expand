@@ -27,6 +27,31 @@
                 <TextBlock DockPanel.Dock="Left"
                            MinWidth="150"
                            VerticalAlignment="Center"
+                           Text="数据线断开自动切蓝牙："/>
+
+                <CheckBox DockPanel.Dock="Left"
+                          VerticalAlignment="Center"
+                          IsChecked="{Binding AutoFallbackToBluetoothOnUsbDisconnect}"
+                          ToolTip="运行中数据线意外断开（拔线 / 接触不良 / 设备重启）时自动切换至蓝牙（原生 RFCOMM 直连并自动清理残留链路）；若之后数据线重连成功会自动断开蓝牙避免冲突"/>
+            </DockPanel>
+
+            <DockPanel Margin="0 0 0 8" LastChildFill="False">
+                <TextBlock DockPanel.Dock="Left"
+                           MinWidth="150"
+                           VerticalAlignment="Center"
+                           Text="蓝牙热备（无感秒切）："/>
+
+                <CheckBox DockPanel.Dock="Left"
+                          VerticalAlignment="Center"
+                          IsEnabled="{Binding AutoFallbackToBluetoothOnUsbDisconnect}"
+                          IsChecked="{Binding BluetoothHotStandbyEnabled}"
+                          ToolTip="数据线正常运行时在后台静默保持一条不发指令的蓝牙 RFCOMM 热备通道；一旦拔线或接触不良，直接零握手毫秒级接管。若设备固件不支持数据线与蓝牙同时连，可关闭此项（仍保留快速冷切）"/>
+            </DockPanel>
+
+            <DockPanel Margin="0 0 0 8" LastChildFill="False">
+                <TextBlock DockPanel.Dock="Left"
+                           MinWidth="150"
+                           VerticalAlignment="Center"
                            Text="连接成功后提示："/>
 
                 <CheckBox DockPanel.Dock="Left"
@@ -106,7 +131,7 @@
                        FontSize="12"
                        Opacity="0.7"
                        TextWrapping="Wrap"
-                       Text="启动时只会自动连接数据线。连不上时不会弹窗，而是自动把另外两条路准备好：一个蓝牙串口目标（端口已选好设备的蓝牙口）和一个 WiFi 目标（地址已填好），你在「输出目标」面板点对应的连接按钮即可 —— 除了数据线，其余都由你手动连接。"/>
+                       Text="启动时只会自动连接数据线；若开启「数据线断开自动切蓝牙」，运行中数据线意外断开时会自动尝试连接蓝牙（优先使用 Windows 原生蓝牙 RFCOMM 直连，并在首次失败时自动清理该设备的残留 ACL 链路再重连，避免设备重启后还要去系统蓝牙里手动断开重连）。之后重新连上数据线时会自动断开蓝牙防止双通道冲突。"/>
 
             <TextBlock MaxWidth="440"
                        Margin="0 0 0 6"

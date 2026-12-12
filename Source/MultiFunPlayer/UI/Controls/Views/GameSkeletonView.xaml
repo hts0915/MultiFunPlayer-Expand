@@ -187,19 +187,10 @@
 
                 <!-- 虚拟设备快捷行 -->
                 <DockPanel LastChildFill="True">
-                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                        <Button Margin="0 0 4 0"
-                                Content="{Binding VirtualDeviceButtonText}"
-                                Style="{StaticResource TinyOutlinedBtn}"
-                                Click="{s:Action OnToggleVirtualDevice}"/>
-                        <Button Height="22"
-                                Padding="8 0"
-                                Content="{Binding SimulatorWindowButtonText}"
-                                FontSize="10.5"
-                                Style="{StaticResource MaterialDesignRaisedButton}"
-                                Click="{s:Action OnToggleSimulatorWindow}"
-                                ToolTip="弹出置顶 3D 模拟器窗口（自动连接虚拟设备），直观观察骨架驱动动作"/>
-                    </StackPanel>
+                    <Button DockPanel.Dock="Right"
+                            Content="{Binding VirtualDeviceButtonText}"
+                            Style="{StaticResource TinyOutlinedBtn}"
+                            Click="{s:Action OnToggleVirtualDevice}"/>
 
                     <StackPanel Margin="0 0 8 0" VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal">

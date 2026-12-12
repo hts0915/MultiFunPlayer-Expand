@@ -54,13 +54,16 @@ internal abstract class AbstractOutputTarget : Screen, IOutputTarget
     protected abstract void RegisterUpdateContexts();
     protected abstract IUpdateContext RegisterUpdateContext(DeviceAxisUpdateType updateType);
 
+    /// <summary>子类可覆写为 true 以跳过 AutoConnect 默认的 250ms 延迟（用于故障秒切/热备接管）。</summary>
+    protected virtual bool SkipAutoConnectDelay => false;
+
     public async Task ConnectAsync(ConnectionType connectionType)
     {
         if (Status != ConnectionStatus.Disconnected)
             return;
 
         Status = ConnectionStatus.Connecting;
-        if (connectionType == ConnectionType.AutoConnect)
+        if (connectionType == ConnectionType.AutoConnect && !SkipAutoConnectDelay)
             await Task.Delay(250);
 
         try

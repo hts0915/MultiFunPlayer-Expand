@@ -21,6 +21,31 @@ internal sealed class SerialOutputTarget(int instanceIndex, IEventAggregator eve
     : ThreadAbstractOutputTarget(instanceIndex, eventAggregator, valueProvider)
 {
     private CancellationTokenSource _refreshCancellationSource = new();
+    private ISerialTransport _preopenedTransport;
+    private volatile bool _skipStartupRampOnce;
+
+    protected override bool SkipAutoConnectDelay => Volatile.Read(ref _preopenedTransport) != null || _skipStartupRampOnce;
+
+    /// <summary>注入已预先建好的热备传输通道（实现毫秒级无感接管，跳过握手与起手缓升延迟）。</summary>
+    internal void AttachPreopenedTransport(ISerialTransport transport, bool skipStartupRamp = true)
+    {
+        var previous = Interlocked.Exchange(ref _preopenedTransport, transport);
+        if (previous != null && !ReferenceEquals(previous, transport))
+        {
+            try { previous.Dispose(); }
+            catch { }
+        }
+        _skipStartupRampOnce = skipStartupRamp;
+    }
+
+    /// <summary>标记下一次连接为运行中故障切换：跳过 AutoConnect 250ms 等待和 1 秒起手缓升，立即全速接管。</summary>
+    internal void MarkNextConnectAsFastFailover() => _skipStartupRampOnce = true;
+
+    /// <summary>构造当前串口目标对应的传输参数（供后台蓝牙热备预连接使用）。</summary>
+    internal SerialPortOptions BuildTransportOptions() => new(
+        SelectedSerialPort?.PortName ?? "Bluetooth", BaudRate, Parity, StopBits, DataBits, Handshake,
+        DtrEnable, RtsEnable, ReadTimeout, WriteTimeout, ReadBufferSize, WriteBufferSize,
+        SelectedSerialPortDeviceId);
 
     /// <summary>
     /// 刚连接后这段时间内，下发给设备的过渡时间（TCode 的 I 参数）不会被压到极小值。
@@ -37,6 +62,12 @@ internal sealed class SerialOutputTarget(int instanceIndex, IEventAggregator eve
     public bool IsDisconnected => Status == ConnectionStatus.Disconnected;
     public bool IsConnectBusy => Status is ConnectionStatus.Connecting or ConnectionStatus.Disconnecting;
     public bool CanToggleConnect => !IsConnectBusy && !IsRefreshBusy && SelectedSerialPortDeviceId != null;
+
+    /// <summary>运行中发生非手动断开（拔线 / IO 异常 / 设备重启）时的回调；返回 true 表示已由自动切换接管，不再弹阻塞报错框。</summary>
+    public Func<SerialOutputTarget, string, bool> UnexpectedDisconnectHandler { get; set; }
+
+    /// <summary>串口成功建立连接后触发（用于数据线恢复后自动释放蓝牙，避免双通道冲突）。</summary>
+    public event Action<SerialOutputTarget> Connected;
 
     public DeviceAxisUpdateType UpdateType { get; set; } = DeviceAxisUpdateType.FixedUpdate;
     public bool CanChangeUpdateType => !IsConnectBusy && !IsConnected;
@@ -177,6 +208,15 @@ internal sealed class SerialOutputTarget(int instanceIndex, IEventAggregator eve
 
                 Logger.Info("{0} resolved \"{1}\" from registry in {2:F0}ms", Identifier, portName, stopwatch.Elapsed.TotalMilliseconds);
             }
+            else if (SerialPortUtils.TryExtractBluetoothMac(SelectedSerialPortDeviceId, out var btMac))
+            {
+                // 蓝牙目标走原生 Winsock RFCOMM 直连，不依赖 Windows 是否生成 COM 虚拟串口
+                var virtualLabel = $"BT-{SerialPortUtils.FormatBluetoothMac(btMac)}";
+                SelectedSerialPort = SerialPortInfo.FromPortName(SelectedSerialPortDeviceId, virtualLabel);
+
+                Logger.Info("{0} using direct Bluetooth RFCOMM target \"{1}\" in {2:F0}ms (no COM port required)",
+                    Identifier, virtualLabel, stopwatch.Elapsed.TotalMilliseconds);
+            }
         }
 
         if (SelectedSerialPort == null)
@@ -209,17 +249,45 @@ internal sealed class SerialOutputTarget(int instanceIndex, IEventAggregator eve
         var transport = default(ISerialTransport);
         var openStopwatch = System.Diagnostics.Stopwatch.StartNew();
         var firstWriteLogged = false;
+        var wasConnected = false;
+        var usedPreopened = false;
+        var skipRamp = _skipStartupRampOnce;
+        _skipStartupRampOnce = false;
+        Exception disconnectError = null;
 
         try
         {
-            transport = SerialTransport.Open(new SerialPortOptions(
+            var preopened = Interlocked.Exchange(ref _preopenedTransport, null);
+            if (preopened != null)
+            {
+                if (preopened.IsOpen)
+                {
+                    transport = preopened;
+                    usedPreopened = true;
+                }
+                else
+                {
+                    try { preopened.Dispose(); }
+                    catch { }
+                }
+            }
+
+            transport ??= SerialTransport.Open(new SerialPortOptions(
                 SelectedSerialPort.PortName, BaudRate, Parity, StopBits, DataBits, Handshake,
-                DtrEnable, RtsEnable, ReadTimeout, WriteTimeout, ReadBufferSize, WriteBufferSize));
+                DtrEnable, RtsEnable, ReadTimeout, WriteTimeout, ReadBufferSize, WriteBufferSize,
+                SelectedSerialPortDeviceId),
+                fastBluetoothReconnect: connectionType == ConnectionType.AutoConnect,
+                token: token);
 
             Status = ConnectionStatus.Connected;
+            wasConnected = true;
 
-            Logger.Info("{0} serial port \"{1}\" opened in {2:F0}ms [Transport: {3}, DTR: {4}, RTS: {5}]",
-                Identifier, SelectedSerialPort.PortName, openStopwatch.Elapsed.TotalMilliseconds, transport.Description, DtrEnable, RtsEnable);
+            Logger.Info("{0} serial port \"{1}\" opened in {2:F0}ms [Transport: {3}, HotHandoff: {4}, DTR: {5}, RTS: {6}]",
+                Identifier, SelectedSerialPort?.PortName ?? "Bluetooth", openStopwatch.Elapsed.TotalMilliseconds,
+                transport.Description, usedPreopened, DtrEnable, RtsEnable);
+
+            try { Connected?.Invoke(this); }
+            catch (Exception ex) { Logger.Warn(ex, "{0} Connected handler failed", Identifier); }
         }
         catch (Exception e)
         {
@@ -239,6 +307,66 @@ internal sealed class SerialOutputTarget(int instanceIndex, IEventAggregator eve
         {
             EventAggregator.Publish(new SyncRequestMessage());
 
+            // 蓝牙 RFCOMM 不会拉动硬件 DTR/RTS 复位脚，无需等待 200ms 串口静音期；
+            // 运行中故障接管（热备/快切）时设备已经在运动中，也无需 1000ms 起手缓升
+            var effectiveFirstWriteDelayMs = (usedPreopened || transport is BluetoothRfcommTransport) ? 0.0 : FirstWriteDelayMilliseconds;
+            var effectiveRampDurationMs = (usedPreopened || skipRamp) ? 0.0 : ConnectRampDurationMilliseconds;
+
+            // 蓝牙健康监测（自适应 D1 心跳 + Windows 蓝牙无线电 ACL 在线检测）：
+            // 设备关机或断电重启时，2~4 秒内即可察觉死链并立刻断开进入自动重连，不等系统 20 秒超时
+            var btTransport = transport as BluetoothRfcommTransport;
+            var btMac = btTransport?.MacAddress ?? 0UL;
+            var lastHeartbeatSendMs = 0L;
+            var lastDeviceRxMs = 0L;
+            var lastAclCheckMs = 0L;
+            var heartbeatSupported = false;
+            var heartbeatProbeSent = false;
+            var missedHeartbeats = 0;
+            var aclSeenConnected = false;
+
+            void CheckBluetoothHealth()
+            {
+                if (btTransport == null || !transport.IsOpen)
+                    return;
+
+                var now = Environment.TickCount64;
+
+                // 1) 硬件级 ACL 在线检测（每 1.5s 查一次，无需设备回包即可识别关机断电）
+                if (openStopwatch.Elapsed.TotalMilliseconds >= 1500 && now - lastAclCheckMs >= 1500)
+                {
+                    lastAclCheckMs = now;
+                    var aclConnected = SerialPortUtils.TryIsBluetoothDeviceConnected(btMac);
+                    if (aclConnected == true)
+                        aclSeenConnected = true;
+                    else if (aclConnected == false && aclSeenConnected)
+                        throw new IOException("蓝牙硬件 ACL 链路已断开（设备可能已关机或重启）");
+                }
+
+                // 2) 自适应 D1 心跳（首次在连接 600ms 后试探；仅当设备支持 D1 回应时才启用超时判死，避免误伤不支持 D1 的固件）
+                if (!heartbeatProbeSent && openStopwatch.Elapsed.TotalMilliseconds >= 600)
+                {
+                    heartbeatProbeSent = true;
+                    lastHeartbeatSendMs = now;
+                    transport.Write(TcodeDeviceProbe.Command);
+                }
+                else if (heartbeatSupported && now - lastHeartbeatSendMs >= 2000)
+                {
+                    if (lastDeviceRxMs < lastHeartbeatSendMs)
+                    {
+                        missedHeartbeats++;
+                        if (missedHeartbeats >= 2)
+                            throw new IOException("蓝牙设备心跳超时无响应（设备可能已关机或重启）");
+                    }
+                    else
+                    {
+                        missedHeartbeats = 0;
+                    }
+
+                    lastHeartbeatSendMs = now;
+                    transport.Write(TcodeDeviceProbe.Command);
+                }
+            }
+
             using var tcodeInputProcessor = inputProcessorFactory.GetInputProcessor<TCodeInputProcessor>();
             if (UpdateType == DeviceAxisUpdateType.FixedUpdate)
             {
@@ -252,8 +380,10 @@ internal sealed class SerialOutputTarget(int instanceIndex, IEventAggregator eve
                     if (transport.IsOpen && transport.BytesToRead > 0)
                         ReadExisting();
 
+                    CheckBluetoothHealth();
+
                     // 刚打开的头一小段时间先不发指令，避免指令落进设备的重启/自检过程
-                    if (openStopwatch.Elapsed.TotalMilliseconds < FirstWriteDelayMilliseconds)
+                    if (effectiveFirstWriteDelayMs > 0 && openStopwatch.Elapsed.TotalMilliseconds < effectiveFirstWriteDelayMs)
                         return;
 
                     var values = context.SendDirtyValuesOnly ? currentValues.Where(x => DeviceAxis.IsValueDirty(x.Value, lastSentValues[x.Key])) : currentValues;
@@ -262,7 +392,7 @@ internal sealed class SerialOutputTarget(int instanceIndex, IEventAggregator eve
                     var intervalMilliseconds = elapsed * 1000;
 
                     // 刚连上的一小段时间里给一个过渡时间下限，避免设备以最大速度猛地弹到位
-                    if (openStopwatch.Elapsed.TotalMilliseconds < ConnectRampDurationMilliseconds)
+                    if (effectiveRampDurationMs > 0 && openStopwatch.Elapsed.TotalMilliseconds < effectiveRampDurationMs)
                         intervalMilliseconds = Math.Max(intervalMilliseconds, ConnectRampMinimumIntervalMilliseconds);
 
                     var commands = context.OffloadElapsedTime ? DeviceAxis.ToString(values) : DeviceAxis.ToString(values, intervalMilliseconds);
@@ -293,7 +423,9 @@ internal sealed class SerialOutputTarget(int instanceIndex, IEventAggregator eve
                     if (transport.IsOpen && transport.BytesToRead > 0)
                         ReadExisting();
 
-                    if (openStopwatch.Elapsed.TotalMilliseconds < FirstWriteDelayMilliseconds)
+                    CheckBluetoothHealth();
+
+                    if (effectiveFirstWriteDelayMs > 0 && openStopwatch.Elapsed.TotalMilliseconds < effectiveFirstWriteDelayMs)
                         return;
 
                     var settings = AxisSettings[axis];
@@ -318,19 +450,45 @@ internal sealed class SerialOutputTarget(int instanceIndex, IEventAggregator eve
             void ReadExisting()
             {
                 var receivedString = transport.ReadExisting();
+                if (!string.IsNullOrEmpty(receivedString))
+                {
+                    lastDeviceRxMs = Environment.TickCount64;
+                    missedHeartbeats = 0;
+                    if (heartbeatProbeSent && !heartbeatSupported)
+                    {
+                        heartbeatSupported = true;
+                        Logger.Info("{0} 蓝牙设备已响应 D1 心跳检测，已启用 4 秒快速断电感知", Identifier);
+                    }
+                }
                 Logger.Debug("Received \"{0}\" from \"{1}\"", receivedString, SelectedSerialPortDeviceId);
                 tcodeInputProcessor.Parse(receivedString);
             }
         }
         catch (Exception e) when (e is TimeoutException or IOException)
         {
+            disconnectError = e;
             Logger.Error(e, $"{Identifier} failed with exception");
-            _ = DialogHelper.ShowErrorAsync(e, $"{Identifier} 发生异常", "RootDialog");
         }
         catch (Exception e) { Logger.Error(e, $"{Identifier} failed with exception"); }
 
         try { transport?.Dispose(); }
         catch { }
+
+        var failoverHandled = false;
+        if (wasConnected && !token.IsCancellationRequested)
+        {
+            try
+            {
+                failoverHandled = UnexpectedDisconnectHandler?.Invoke(this, disconnectError?.Message ?? "连接已中断") ?? false;
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn(ex, "{0} UnexpectedDisconnectHandler failed", Identifier);
+            }
+        }
+
+        if (disconnectError != null && !failoverHandled)
+            _ = DialogHelper.ShowErrorAsync(disconnectError, $"{Identifier} 发生异常", "RootDialog");
     }
 
     public override void HandleSettings(JObject settings, SettingsAction action)
@@ -403,6 +561,13 @@ internal sealed class SerialOutputTarget(int instanceIndex, IEventAggregator eve
 
     protected override void Dispose(bool disposing)
     {
+        var preopened = Interlocked.Exchange(ref _preopenedTransport, null);
+        if (preopened != null)
+        {
+            try { preopened.Dispose(); }
+            catch { }
+        }
+
         _refreshCancellationSource?.Cancel();
         _refreshCancellationSource?.Dispose();
         _refreshCancellationSource = null;

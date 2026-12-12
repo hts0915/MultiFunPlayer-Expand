@@ -283,6 +283,171 @@ public class AudioReactiveTests
     }
 
     [Fact]
+    public void Engine_IdentifiesBandWithLargestDeviceStrokeOverConstantHum()
+    {
+        var fakeProvider = new FakeCaptureProvider();
+        var fakeHost = new FakeAudioReactiveHost();
+        using var engine = new AudioReactiveEngine(fakeProvider, fakeHost);
+
+        var opts = new AudioReactiveOptions
+        {
+            MotionMode = AudioMotionMode.EnvelopeFollow,
+            BandFocus = AudioBandFocus.BassBeat,
+            EnableAgc = false,
+            Sensitivity = 1.2,
+            NoiseGate = 0.05,
+            Smoothness = 0.25,
+            MaxAmplitude = 0.85,
+            AutoBestBand = false,
+            EnabledAxes = ["L0"],
+        };
+
+        engine.Start(opts);
+
+        // 3.2 秒测试信号（越过初始启动斜坡）：持续恒定的 80Hz 低音嗡鸣（音量高但几乎无起伏）+ 1.2Hz 周期起伏的 900Hz 人声
+        var chunkSamples = SampleRate / 50; // 20ms
+        AudioReactiveTelemetry lastTelemetry = null;
+        for (var step = 0; step < 160; step++)
+        {
+            var chunk = new float[chunkSamples];
+            for (var i = 0; i < chunkSamples; i++)
+            {
+                var t = (double)((step * chunkSamples) + i) / SampleRate;
+                var constantBassHum = 0.35 * Math.Sin(2 * Math.PI * 80 * t);
+                var voiceGate = Math.Sin(2 * Math.PI * 1.2 * t) > 0 ? 1.0 : 0.0;
+                var rhythmicVoice = 0.35 * voiceGate * Math.Sin(2 * Math.PI * 900 * t);
+                chunk[i] = (float)Math.Clamp(constantBassHum + rhythmicVoice, -1.0, 1.0);
+            }
+
+            fakeProvider.CurrentSession.Emit(chunk, SampleRate);
+            lastTelemetry = engine.StepOnce(0.02);
+        }
+
+        Assert.NotNull(lastTelemetry);
+        Assert.Equal(4, lastTelemetry.BandStrokeMetrics.Count);
+        var bassMetric = lastTelemetry.BandStrokeMetrics.Single(m => m.Band == AudioBandFocus.BassBeat);
+        var voiceMetric = lastTelemetry.BandStrokeMetrics.Single(m => m.Band == AudioBandFocus.VoiceAsmr);
+
+        Assert.True(voiceMetric.EstimatedDeviceStroke > bassMetric.EstimatedDeviceStroke * 2.0,
+            $"预期起伏人声行程远大于恒定低音嗡鸣，实际 Voice={voiceMetric.EstimatedDeviceStroke:F3}, Bass={bassMetric.EstimatedDeviceStroke:F3}");
+        Assert.Equal(AudioBandFocus.VoiceAsmr, lastTelemetry.BestStrokeBand);
+        Assert.True(voiceMetric.IsBestStroke);
+    }
+
+    [Fact]
+    public void Engine_AutoBestBandSwitchesToBandProducingLargestDeviceStroke()
+    {
+        var fakeProvider = new FakeCaptureProvider();
+        var fakeHost = new FakeAudioReactiveHost();
+        using var engine = new AudioReactiveEngine(fakeProvider, fakeHost);
+
+        // 初始选高频气声，开启自动追随最大行程频段，实际输入 70Hz 节奏低音鼓
+        var opts = new AudioReactiveOptions
+        {
+            MotionMode = AudioMotionMode.BeatTrigger,
+            BandFocus = AudioBandFocus.TrebleBreath,
+            AutoBestBand = true,
+            EnableAgc = true,
+            Sensitivity = 1.15,
+            NoiseGate = 0.06,
+            MinAmplitude = 0.25,
+            MaxAmplitude = 0.90,
+            MinBpm = 35,
+            MaxBpm = 140,
+            BeatCooldownMs = 200,
+            EnabledAxes = ["L0"],
+        };
+
+        engine.Start(opts);
+
+        var chunkSamples = SampleRate / 50;
+        AudioReactiveTelemetry lastTelemetry = null;
+        for (var step = 0; step < 150; step++) // 3.0 秒
+        {
+            var chunk = new float[chunkSamples];
+            for (var i = 0; i < chunkSamples; i++)
+            {
+                var t = (double)((step * chunkSamples) + i) / SampleRate;
+                var beatPhase = t % 0.5;
+                var kickEnv = beatPhase < 0.025
+                    ? beatPhase / 0.025
+                    : Math.Exp(-(beatPhase - 0.025) / 0.09);
+                chunk[i] = (float)(0.65 * kickEnv * Math.Sin(2 * Math.PI * 70 * t));
+            }
+
+            fakeProvider.CurrentSession.Emit(chunk, SampleRate);
+            lastTelemetry = engine.StepOnce(0.02);
+        }
+
+        Assert.NotNull(lastTelemetry);
+        Assert.Equal(AudioBandFocus.BassBeat, lastTelemetry.BestStrokeBand);
+        Assert.Equal(AudioBandFocus.BassBeat, lastTelemetry.ActiveBandFocus);
+        Assert.True(lastTelemetry.ActualDeviceStroke > 0.30,
+            $"预期自动切到低音频段后实测设备行程 > 0.30，实际 {lastTelemetry.ActualDeviceStroke:F3}");
+    }
+
+    [Theory]
+    [InlineData("AyvaModulation")]
+    [InlineData("EnvelopeFollow")]
+    [InlineData("BeatTrigger")]
+    public void MotionGenerator_StrokeMultiplierExpandsDeviceStrokeWithinBounds(string modeName)
+    {
+        var mode = Enum.Parse<AudioMotionMode>(modeName);
+        var l0Axis = DeviceAxis.Parse("L0");
+
+        double MeasureSpan(double multiplier)
+        {
+            var gen = new AudioMotionGenerator(seed: 7);
+            var opts = new AudioReactiveOptions
+            {
+                MotionMode = mode,
+                AutoCycleStroke = false,
+                StrokeKey = "long-stroke-1",
+                MinBpm = 45,
+                MaxBpm = 110,
+                MinAmplitude = 0.15,
+                MaxAmplitude = 0.50,
+                StrokeMultiplier = multiplier,
+                EnabledAxes = ["L0"],
+            };
+
+            var vals = new List<double>();
+            for (var i = 0; i < 100; i++)
+            {
+                var env = mode == AudioMotionMode.EnvelopeFollow
+                    ? (0.20 + 0.20 * Math.Sin(i * 0.25))
+                    : 0.35;
+                var beat = mode == AudioMotionMode.BeatTrigger && (i % 20 == 2);
+                var frame = new AudioAnalysisFrame(
+                    TotalLevel: env,
+                    BassLevel: env,
+                    MidLevel: env,
+                    TrebleLevel: env,
+                    FocusLevel: env,
+                    Envelope: env,
+                    Flux: beat ? 0.4 : 0.01,
+                    BeatStrength: beat ? 0.4 : 0.0,
+                    BeatTriggered: beat,
+                    IsSilent: false,
+                    AgcGain: 1.0);
+
+                var outMap = gen.Step(frame, opts, 0.02);
+                var l0 = outMap[l0Axis];
+                Assert.InRange(l0, 0.0, 1.0);
+                if (i >= 10)
+                    vals.Add(l0);
+            }
+
+            return vals.Max() - vals.Min();
+        }
+
+        var span1x = MeasureSpan(1.0);
+        var span2x = MeasureSpan(2.0);
+        Assert.True(span2x > span1x * 1.45,
+            $"模式 {mode} 预期 2.0x 行程倍率明显大于 1.0x，实际 1x={span1x:F3}, 2x={span2x:F3}");
+    }
+
+    [Fact]
     public void WasapiProvider_EnumeratesDevicesProcessesAndRunsDefaultLoopbackWithoutComErrors()
     {
         var provider = new WasapiAudioCaptureProvider();

@@ -75,7 +75,6 @@ internal sealed class PluginViewModel : Conductor<PluginContainer>.Collection.On
     private readonly Dictionary<PluginContainer, LeftPanelTabItem> _pluginTabMap = [];
     private readonly LeftPanelTabItem _audioReactiveTab;
     private readonly LeftPanelTabItem _gameSkeletonTab;
-    private readonly LeftPanelTabItem _osrSimulatorTab;
 
     // 插件面板标题栏的展开/收起状态。媒体源、输出目标那些同类属性都会存进配置，
     // 这里原来漏了 —— 所以插件（例如预设脚本）每次启动都是收起状态。
@@ -88,7 +87,6 @@ internal sealed class PluginViewModel : Conductor<PluginContainer>.Collection.On
         IPluginManager pluginManager,
         AudioReactiveViewModel audioReactive,
         GameSkeletonViewModel gameSkeleton,
-        OsrSimulatorViewModel osrSimulator,
         IEventAggregator eventAggregator)
     {
         _audioReactiveTab = LeftPanelTabItem.FromBuiltIn("音频律动", order: 200, () =>
@@ -102,13 +100,6 @@ internal sealed class PluginViewModel : Conductor<PluginContainer>.Collection.On
         {
             var view = new GameSkeletonView { DataContext = gameSkeleton };
             Stylet.Xaml.View.SetActionTarget(view, gameSkeleton);
-            return view;
-        });
-
-        _osrSimulatorTab = LeftPanelTabItem.FromBuiltIn("3D 模拟器", order: 300, () =>
-        {
-            var view = new OsrSimulatorView { DataContext = osrSimulator };
-            Stylet.Xaml.View.SetActionTarget(view, osrSimulator);
             return view;
         });
 
@@ -226,8 +217,8 @@ internal sealed class PluginViewModel : Conductor<PluginContainer>.Collection.On
         while (SortedItems.Count > sorted.Count)
             SortedItems.RemoveAt(SortedItems.Count - 1);
 
-        // 同步左侧栏统一标签页集合（外部插件 + 内置「音频律动」「游戏骨架」「3D 模拟器」标签页）
-        var desiredTabs = new List<LeftPanelTabItem>(sorted.Count + 3);
+        // 同步左侧栏统一标签页集合（外部插件 + 内置「音频律动」「游戏骨架」标签页；「3D 模拟器」已移至最右侧面板）
+        var desiredTabs = new List<LeftPanelTabItem>(sorted.Count + 2);
         foreach (var plugin in sorted)
         {
             if (!_pluginTabMap.TryGetValue(plugin, out var wrapper))
@@ -239,7 +230,6 @@ internal sealed class PluginViewModel : Conductor<PluginContainer>.Collection.On
         }
         desiredTabs.Add(_audioReactiveTab);
         desiredTabs.Add(_gameSkeletonTab);
-        desiredTabs.Add(_osrSimulatorTab);
         desiredTabs.Sort((a, b) =>
         {
             var cmp = a.Order.CompareTo(b.Order);

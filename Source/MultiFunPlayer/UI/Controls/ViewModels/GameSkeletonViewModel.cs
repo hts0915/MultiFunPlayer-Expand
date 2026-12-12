@@ -73,7 +73,6 @@ internal sealed class GameSkeletonViewModel : Screen, IHandle<SettingsMessage>, 
     private GameSkeletonOverlayWindow _overlayWindow;
     private GameSkeletonDockWindow _dockWindow;
     private GameSkeletonPreviewWindow _previewWindow;
-    private Window _simulatorWindow;
     private double _panelPreviewZoom = 1.0;
     private SkeletonSnapshot _latestLiveSnapshot;
     private readonly Dictionary<int, double> _smoothedNodeRates = [];
@@ -183,12 +182,10 @@ internal sealed class GameSkeletonViewModel : Screen, IHandle<SettingsMessage>, 
     public string OverlayButtonText => !IsOverlayOpen ? "游戏悬浮层" : "关闭悬浮层";
     public string OverlayModeButtonText => IsOverlayClickThrough ? "可点选" : "穿透";
 
-    // 虚拟设备与 3D 模拟器联动
+    // 虚拟设备联动
     public bool IsVirtualDeviceConnected => _simulatorBus.IsVirtualDeviceConnected;
     public string VirtualDeviceButtonText => IsVirtualDeviceConnected ? "断开虚拟设备" : "连接虚拟设备";
     public Brush VirtualStatusBrush => IsVirtualDeviceConnected ? DrivingBrush : IdleBrush;
-    public bool IsSimulatorWindowOpen => _simulatorWindow != null;
-    public string SimulatorWindowButtonText => IsSimulatorWindowOpen ? "关闭 3D 窗口" : "弹出 3D 模拟器";
     public string VirtualDeviceStatusText { get; private set; } = "未连接（点击右侧按钮一键连接虚拟设备）";
 
     // 当前编辑轴
@@ -982,74 +979,6 @@ internal sealed class GameSkeletonViewModel : Screen, IHandle<SettingsMessage>, 
             Logger.Warn(ex, "一键切换虚拟设备失败");
             LaunchNotice = $"切换虚拟设备失败：{ex.Message}";
         }
-    }
-
-    public async void OnToggleSimulatorWindow()
-    {
-        if (_simulatorWindow != null)
-        {
-            CloseSimulatorWindow();
-            return;
-        }
-
-        try
-        {
-            // 注意：项目启用了 ConfigureAwait.Fody，必须显式 ConfigureAwait(true) 回到 WPF STA 主线程创建 Window
-            if (!IsVirtualDeviceConnected)
-            {
-                var outputTargets = _container.Get<OutputTargetViewModel>();
-                await outputTargets.EnsureAndToggleVirtualTargetAsync().ConfigureAwait(true);
-            }
-
-            var simVm = _container.Get<OsrSimulatorViewModel>();
-            var simView = new OsrSimulatorView { DataContext = simVm };
-            Stylet.Xaml.View.SetActionTarget(simView, simVm);
-
-            var win = new Window
-            {
-                Title = "3D 虚拟设备实时预览（跟随游戏骨架）",
-                Width = 460,
-                Height = 580,
-                MinWidth = 360,
-                MinHeight = 420,
-                Topmost = true,
-                WindowStartupLocation = WindowStartupLocation.CenterScreen,
-                Content = simView,
-            };
-            win.Closed += (_, _) =>
-            {
-                simView.DataContext = null;
-                if (ReferenceEquals(_simulatorWindow, win))
-                {
-                    _simulatorWindow = null;
-                    NotifyOfPropertyChange(nameof(IsSimulatorWindowOpen));
-                    NotifyOfPropertyChange(nameof(SimulatorWindowButtonText));
-                }
-            };
-
-            _simulatorWindow = win;
-            win.Show();
-            NotifyOfPropertyChange(nameof(IsSimulatorWindowOpen));
-            NotifyOfPropertyChange(nameof(SimulatorWindowButtonText));
-            RefreshVirtualDeviceTelemetry();
-        }
-        catch (Exception ex)
-        {
-            Logger.Warn(ex, "打开 3D 模拟器独立窗口失败");
-            LaunchNotice = $"打开 3D 模拟器窗口失败：{ex.Message}";
-        }
-    }
-
-    private void CloseSimulatorWindow()
-    {
-        if (_simulatorWindow == null)
-            return;
-
-        var win = _simulatorWindow;
-        _simulatorWindow = null;
-        try { win.Close(); } catch { }
-        NotifyOfPropertyChange(nameof(IsSimulatorWindowOpen));
-        NotifyOfPropertyChange(nameof(SimulatorWindowButtonText));
     }
 
     private void HandleSimulatorConnectionChanged()
@@ -1864,7 +1793,6 @@ internal sealed class GameSkeletonViewModel : Screen, IHandle<SettingsMessage>, 
         CloseDockWindow();
         CloseOverlay();
         ClosePreviewWindow();
-        CloseSimulatorWindow();
         _engine?.Dispose();
         _engine = null;
     }

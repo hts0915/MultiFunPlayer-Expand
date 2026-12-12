@@ -21,9 +21,11 @@ internal enum WifiProtocol
 internal sealed class StartupConnectionSettingsViewModel : Screen, IHandle<SettingsMessage>
 {
     public bool AutoConnectOnStartup { get; set; } = true;
+    public bool AutoFallbackToBluetoothOnUsbDisconnect { get; set; } = true;
+    public bool BluetoothHotStandbyEnabled { get; set; } = true;
     public bool ShowConnectNotification { get; set; } = true;
     public string UsbSerialMatch { get; set; } = "VID_1A86&PID_7523";
-    public string BluetoothDeviceMatch { get; set; } = "OSR6";
+    public string BluetoothDeviceMatch { get; set; } = "OSR6;DKSJ";
     public bool WifiProbeEnabled { get; set; } = true;
     public WifiProtocol DefaultWifiProtocol { get; set; } = WifiProtocol.Udp;
     public string DefaultWifiEndpoint { get; set; } = "tcode.local:8000";
@@ -63,6 +65,8 @@ internal sealed class StartupConnectionSettingsViewModel : Screen, IHandle<Setti
         if (message.Action == SettingsAction.Saving)
         {
             settings[nameof(AutoConnectOnStartup)] = AutoConnectOnStartup;
+            settings[nameof(AutoFallbackToBluetoothOnUsbDisconnect)] = AutoFallbackToBluetoothOnUsbDisconnect;
+            settings[nameof(BluetoothHotStandbyEnabled)] = BluetoothHotStandbyEnabled;
             settings[nameof(ShowConnectNotification)] = ShowConnectNotification;
             settings[nameof(UsbSerialMatch)] = UsbSerialMatch;
             settings[nameof(BluetoothDeviceMatch)] = BluetoothDeviceMatch;
@@ -74,6 +78,10 @@ internal sealed class StartupConnectionSettingsViewModel : Screen, IHandle<Setti
         {
             if (settings.TryGetValue<bool>(nameof(AutoConnectOnStartup), out var autoConnectOnStartup))
                 AutoConnectOnStartup = autoConnectOnStartup;
+            if (settings.TryGetValue<bool>(nameof(AutoFallbackToBluetoothOnUsbDisconnect), out var autoFallback))
+                AutoFallbackToBluetoothOnUsbDisconnect = autoFallback;
+            if (settings.TryGetValue<bool>(nameof(BluetoothHotStandbyEnabled), out var hotStandby))
+                BluetoothHotStandbyEnabled = hotStandby;
             if (settings.TryGetValue<bool>(nameof(ShowConnectNotification), out var showConnectNotification))
                 ShowConnectNotification = showConnectNotification;
             if (settings.TryGetValue<string>(nameof(UsbSerialMatch), out var usbSerialMatch))

@@ -5,7 +5,7 @@ namespace MultiFunPlayer.AudioReactive;
 /// <summary>
 /// 实时音频频谱与包络分析器（零第三方依赖，1024 点 Hann 窗基-2 FFT）。
 /// 针对无脚本视频 / 直播 / ASMR（人声、气声、大动态范围、长静音间隔）与节奏音乐做了专门调优：
-/// - 三频段分离（低音 20-160Hz / 人声中频 150-3500Hz / 高频气声 2000-8000Hz）
+/// - 四频段独立并行分析（低音 20-160Hz / 人声中频 150-3500Hz / 高频气声 2000-8000Hz / 全频 60-4000Hz）
 /// - 带底噪地板保护的自适应增益（AGC），轻声耳语能响应、房间底噪不被放大
 /// - 软拐点噪音门限 + 快起慢落包络跟踪 + 防抖瞬态/鼓点检测
 /// </summary>
@@ -14,27 +14,70 @@ internal sealed class AudioSpectrumAnalyzer
     public const int FftSize = 1024;
     private const int HopSize = 512;
 
+    public static readonly IReadOnlyList<AudioBandFocus> AllBands =
+    [
+        AudioBandFocus.BassBeat,
+        AudioBandFocus.VoiceAsmr,
+        AudioBandFocus.TrebleBreath,
+        AudioBandFocus.FullBalanced,
+    ];
+
+    private sealed class BandChannelState
+    {
+        public readonly AudioBandFocus Band;
+        public readonly double MinHz;
+        public readonly double MaxHz;
+
+        public double AgcPeak = 0.08;
+        public double Envelope;
+        public double RawFast;
+        public double RawSlow = 0.01;
+        public double FluxSlow = 0.01;
+        public double SecondsSinceLastBeat = 10.0;
+        public double SilenceDurationSeconds = 10.0;
+
+        public BandChannelState(AudioBandFocus band, double minHz, double maxHz)
+        {
+            Band = band;
+            MinHz = minHz;
+            MaxHz = maxHz;
+        }
+
+        public void Reset()
+        {
+            AgcPeak = 0.08;
+            Envelope = 0;
+            RawFast = 0;
+            RawSlow = 0.01;
+            FluxSlow = 0.01;
+            SecondsSinceLastBeat = 10.0;
+            SilenceDurationSeconds = 10.0;
+        }
+    }
+
     private readonly float[] _ringBuffer = new float[FftSize];
     private readonly double[] _hannWindow = new double[FftSize];
     private readonly Complex[] _fftBuffer = new Complex[FftSize];
     private readonly double[] _prevBinMags = new double[FftSize / 2];
 
+    private readonly BandChannelState[] _bandStates =
+    [
+        new(AudioBandFocus.BassBeat, 20.0, 160.0),
+        new(AudioBandFocus.VoiceAsmr, 150.0, 3500.0),
+        new(AudioBandFocus.TrebleBreath, 2000.0, 8000.0),
+        new(AudioBandFocus.FullBalanced, 60.0, 4000.0),
+    ];
+
     private int _writeIndex;
     private int _samplesSinceLastFft;
 
-    private double _agcPeak = 0.08;
-    private double _envelope;
     private double _bassSmoothed;
     private double _midSmoothed;
     private double _trebleSmoothed;
+    private double _fullSmoothed;
     private double _totalSmoothed;
-    private double _rawFocusFast;
-    private double _rawFocusSlow = 0.01;
-    private double _spectralFluxSlow = 0.01;
-    private double _secondsSinceLastBeat = 10.0;
-    private double _silenceDurationSeconds = 10.0;
 
-    private AudioAnalysisFrame _latestFrame = new(0, 0, 0, 0, 0, 0, 0, 0, false, true, 1.0);
+    private AudioAnalysisFrame _latestFrame = CreateSilentFrame();
 
     public AudioAnalysisFrame LatestFrame => _latestFrame;
 
@@ -50,18 +93,14 @@ internal sealed class AudioSpectrumAnalyzer
         Array.Clear(_prevBinMags);
         _writeIndex = 0;
         _samplesSinceLastFft = 0;
-        _agcPeak = 0.08;
-        _envelope = 0;
         _bassSmoothed = 0;
         _midSmoothed = 0;
         _trebleSmoothed = 0;
+        _fullSmoothed = 0;
         _totalSmoothed = 0;
-        _rawFocusFast = 0;
-        _rawFocusSlow = 0.01;
-        _spectralFluxSlow = 0.01;
-        _secondsSinceLastBeat = 10.0;
-        _silenceDurationSeconds = 10.0;
-        _latestFrame = new(0, 0, 0, 0, 0, 0, 0, 0, false, true, 1.0);
+        foreach (var st in _bandStates)
+            st.Reset();
+        _latestFrame = CreateSilentFrame();
     }
 
     /// <summary>
@@ -72,8 +111,7 @@ internal sealed class AudioSpectrumAnalyzer
         if (monoSamples.IsEmpty || sampleRate <= 0)
             return _latestFrame;
 
-        var beatDetectedInChunk = false;
-        var maxBeatStrength = 0.0;
+        var beatInChunk = new Dictionary<AudioBandFocus, double>(4);
 
         for (var i = 0; i < monoSamples.Length; i++)
         {
@@ -90,21 +128,48 @@ internal sealed class AudioSpectrumAnalyzer
                 _samplesSinceLastFft = 0;
                 var hopDt = (double)HopSize / sampleRate;
                 var frame = AnalyzeWindow(sampleRate, hopDt, options);
-                if (frame.BeatTriggered)
+                if (frame.BandAnalyses != null)
                 {
-                    beatDetectedInChunk = true;
-                    maxBeatStrength = Math.Max(maxBeatStrength, frame.BeatStrength);
+                    foreach (var (band, ba) in frame.BandAnalyses)
+                    {
+                        if (ba.BeatTriggered)
+                        {
+                            beatInChunk[band] = beatInChunk.TryGetValue(band, out var prev)
+                                ? Math.Max(prev, ba.BeatStrength)
+                                : ba.BeatStrength;
+                        }
+                    }
                 }
             }
         }
 
-        if (beatDetectedInChunk && !_latestFrame.BeatTriggered)
+        if (beatInChunk.Count > 0 && _latestFrame.BandAnalyses != null)
         {
-            _latestFrame = _latestFrame with
+            var merged = new Dictionary<AudioBandFocus, AudioBandAnalysis>(_latestFrame.BandAnalyses);
+            var changed = false;
+            foreach (var (band, strength) in beatInChunk)
             {
-                BeatTriggered = true,
-                BeatStrength = Math.Max(_latestFrame.BeatStrength, maxBeatStrength),
-            };
+                if (merged.TryGetValue(band, out var ba) && !ba.BeatTriggered)
+                {
+                    merged[band] = ba with
+                    {
+                        BeatTriggered = true,
+                        BeatStrength = Math.Max(ba.BeatStrength, strength),
+                    };
+                    changed = true;
+                }
+            }
+
+            if (changed)
+            {
+                var activeBand = merged.TryGetValue(options.BandFocus, out var ab) ? ab : default;
+                _latestFrame = _latestFrame with
+                {
+                    BeatTriggered = activeBand.BeatTriggered,
+                    BeatStrength = activeBand.BeatStrength,
+                    BandAnalyses = merged,
+                };
+            }
         }
 
         return _latestFrame;
@@ -116,48 +181,63 @@ internal sealed class AudioSpectrumAnalyzer
     public AudioAnalysisFrame PushSilence(double deltaSeconds, AudioReactiveOptions options)
     {
         var dt = Math.Clamp(deltaSeconds, 0.001, 0.25);
-        _secondsSinceLastBeat += dt;
-        _silenceDurationSeconds += dt;
-
         var releaseTau = 0.14 + (options.Smoothness * 0.48);
         var decay = Math.Exp(-dt / releaseTau);
 
         _bassSmoothed *= decay;
         _midSmoothed *= decay;
         _trebleSmoothed *= decay;
+        _fullSmoothed *= decay;
         _totalSmoothed *= decay;
-        _envelope *= decay;
-        _rawFocusFast *= decay;
-        _rawFocusSlow = Math.Max(0.005, _rawFocusSlow * decay);
-        _spectralFluxSlow = Math.Max(0.005, _spectralFluxSlow * decay);
         Array.Clear(_prevBinMags);
 
-        // 静音时让 AGC 参考峰值缓慢回到中等基线，避免下次一有小声音就过载
-        _agcPeak = Math.Max(0.06, _agcPeak * Math.Exp(-dt / 6.0));
+        var bandMap = new Dictionary<AudioBandFocus, AudioBandAnalysis>(_bandStates.Length);
+        foreach (var st in _bandStates)
+        {
+            st.SecondsSinceLastBeat += dt;
+            st.SilenceDurationSeconds += dt;
+            st.Envelope *= decay;
+            st.RawFast *= decay;
+            st.RawSlow = Math.Max(0.005, st.RawSlow * decay);
+            st.FluxSlow = Math.Max(0.005, st.FluxSlow * decay);
+            st.AgcPeak = Math.Max(0.06, st.AgcPeak * Math.Exp(-dt / 6.0));
+            if (st.Envelope < 0.002)
+                st.Envelope = 0;
 
-        if (_envelope < 0.002)
-            _envelope = 0;
+            var bandLevel = GetSmoothedMeterForBand(st.Band);
+            bandMap[st.Band] = new AudioBandAnalysis(
+                Band: st.Band,
+                Level: bandLevel,
+                FocusLevel: 0,
+                Envelope: st.Envelope,
+                Flux: 0,
+                BeatStrength: 0,
+                BeatTriggered: false,
+                IsSilent: st.Envelope < 0.01,
+                AgcGain: ComputeAgcGain(st.AgcPeak, options));
+        }
 
+        var active = bandMap[options.BandFocus];
         _latestFrame = new AudioAnalysisFrame(
             TotalLevel: _totalSmoothed,
             BassLevel: _bassSmoothed,
             MidLevel: _midSmoothed,
             TrebleLevel: _trebleSmoothed,
             FocusLevel: 0,
-            Envelope: _envelope,
+            Envelope: active.Envelope,
             Flux: 0,
             BeatStrength: 0,
             BeatTriggered: false,
-            IsSilent: _envelope < 0.01,
-            AgcGain: ComputeAgcGain(options));
+            IsSilent: active.IsSilent,
+            AgcGain: active.AgcGain,
+            FullLevel: _fullSmoothed,
+            BandAnalyses: bandMap);
 
         return _latestFrame;
     }
 
     private AudioAnalysisFrame AnalyzeWindow(int sampleRate, double hopDt, AudioReactiveOptions options)
     {
-        _secondsSinceLastBeat += hopDt;
-
         // 从环形缓冲区按时间顺序取出 1024 点并加 Hann 窗
         var sumSq = 0.0;
         for (var i = 0; i < FftSize; i++)
@@ -179,174 +259,201 @@ internal sealed class AudioSpectrumAnalyzer
         var trebleEnergy = ComputeBandRms(2000.0, 8000.0, binHz, half);
         var fullEnergy = ComputeBandRms(60.0, 4000.0, binHz, half);
 
-        // 对数感知压缩，符合人耳对响度的听感（兼顾轻声耳语和大声高潮）
         var bassPerceptual = ToPerceptual(bassEnergy);
         var midPerceptual = ToPerceptual(midEnergy);
         var treblePerceptual = ToPerceptual(trebleEnergy);
         var fullPerceptual = ToPerceptual(fullEnergy);
         var totalPerceptual = ToPerceptual(rms * 1.45);
 
-        var rawFocus = options.BandFocus switch
-        {
-            AudioBandFocus.BassBeat => bassPerceptual,
-            AudioBandFocus.TrebleBreath => treblePerceptual,
-            AudioBandFocus.FullBalanced => fullPerceptual,
-            _ => midPerceptual, // VoiceAsmr
-        };
+        // 单遍扫描 FFT 计算全部 4 个频段的正谱通量（Spectral Flux）
+        ComputeAllBandSpectralFlux(binHz, half, out var bassFlux, out var midFlux, out var trebleFlux, out var fullFlux);
 
-        // 自适应增益（AGC）：快上升、慢回落，底部设 0.055 地板防止把纯底噪放大成 1.0
-        if (options.EnableAgc)
+        var gate = Math.Clamp(options.NoiseGate, 0, 0.45);
+        var attackTau = 0.025 + (options.Smoothness * 0.085);
+        var releaseTau = 0.14 + (options.Smoothness * 0.50);
+        var sensFactor = Math.Clamp(1.0 / Math.Sqrt(Math.Max(0.3, options.Sensitivity)), 0.65, 1.45);
+        var cooldownSeconds = Math.Max(0.08, options.BeatCooldownMs / 1000.0);
+
+        var bandMap = new Dictionary<AudioBandFocus, AudioBandAnalysis>(_bandStates.Length);
+
+        foreach (var st in _bandStates)
         {
-            const double agcFloor = 0.055;
-            if (rawFocus > _agcPeak)
+            var (rawLinear, rawPerceptual, spectralFlux) = st.Band switch
             {
-                var riseAlpha = 1.0 - Math.Exp(-hopDt / 0.12);
-                _agcPeak += (rawFocus - _agcPeak) * riseAlpha;
+                AudioBandFocus.BassBeat => (bassEnergy, bassPerceptual, bassFlux),
+                AudioBandFocus.TrebleBreath => (trebleEnergy, treblePerceptual, trebleFlux),
+                AudioBandFocus.FullBalanced => (fullEnergy, fullPerceptual, fullFlux),
+                _ => (midEnergy, midPerceptual, midFlux),
+            };
+
+            st.SecondsSinceLastBeat += hopDt;
+
+            if (options.EnableAgc)
+            {
+                const double agcFloor = 0.055;
+                if (rawPerceptual > st.AgcPeak)
+                {
+                    var riseAlpha = 1.0 - Math.Exp(-hopDt / 0.12);
+                    st.AgcPeak += (rawPerceptual - st.AgcPeak) * riseAlpha;
+                }
+                else
+                {
+                    var fallAlpha = 1.0 - Math.Exp(-hopDt / 4.5);
+                    st.AgcPeak += (Math.Max(agcFloor, rawPerceptual) - st.AgcPeak) * fallAlpha;
+                }
+                st.AgcPeak = Math.Clamp(st.AgcPeak, agcFloor, 1.0);
             }
             else
             {
-                var fallAlpha = 1.0 - Math.Exp(-hopDt / 4.5);
-                _agcPeak += (Math.Max(agcFloor, rawFocus) - _agcPeak) * fallAlpha;
+                st.AgcPeak = 0.45;
             }
-            _agcPeak = Math.Clamp(_agcPeak, agcFloor, 1.0);
+
+            var bandAgcGain = ComputeAgcGain(st.AgcPeak, options);
+            var focusScaled = Math.Clamp(rawPerceptual * bandAgcGain, 0, 1);
+
+            var gatedFocus = focusScaled <= gate
+                ? 0.0
+                : Math.Clamp((focusScaled - gate) / Math.Max(0.05, 1.0 - gate), 0, 1);
+
+            // 整体 RMS 或该频段线性幅值极低时强制判静音（避免纯底噪或频谱旁瓣泄漏被 AGC 放大）
+            if (rms < 0.0008 || rawLinear < 0.0012)
+                gatedFocus = 0.0;
+
+            if (gatedFocus <= 0.005)
+                st.SilenceDurationSeconds += hopDt;
+            else
+                st.SilenceDurationSeconds = 0;
+
+            var envTau = gatedFocus >= st.Envelope ? attackTau : releaseTau;
+            var envAlpha = 1.0 - Math.Exp(-hopDt / envTau);
+            st.Envelope += (gatedFocus - st.Envelope) * envAlpha;
+
+            var fastAlpha = 1.0 - Math.Exp(-hopDt / 0.022);
+            var slowAlpha = 1.0 - Math.Exp(-hopDt / 0.36);
+            st.RawFast += (rawLinear - st.RawFast) * fastAlpha;
+            st.RawSlow += (Math.Max(0.004, rawLinear) - st.RawSlow) * slowAlpha;
+
+            var fluxSlowAlpha = 1.0 - Math.Exp(-hopDt / 0.40);
+            var prevFluxSlow = st.FluxSlow;
+            st.FluxSlow += (Math.Max(0.004, spectralFlux) - st.FluxSlow) * fluxSlowAlpha;
+
+            var energyRatio = st.RawFast / Math.Max(0.004, st.RawSlow);
+            var energyJump = st.RawFast - st.RawSlow;
+            var energyOnset = energyRatio > (1.22 * sensFactor) && energyJump > (0.006 * sensFactor);
+            var fluxOnset = spectralFlux > Math.Max(0.010 * sensFactor, prevFluxSlow * (1.55 * sensFactor));
+
+            var beatTriggered = rms >= 0.0012
+                && rawLinear >= 0.0020
+                && gatedFocus > 0.04
+                && (energyOnset || fluxOnset)
+                && st.SecondsSinceLastBeat >= cooldownSeconds;
+
+            var beatStrength = 0.0;
+            if (beatTriggered)
+            {
+                st.SecondsSinceLastBeat = 0;
+                var ratioScore = Math.Clamp((energyRatio - 1.0) * 0.75, 0.0, 1.0);
+                var fluxScore = Math.Clamp(spectralFlux / Math.Max(0.015, prevFluxSlow * 2.8), 0.0, 1.0);
+                beatStrength = Math.Clamp(Math.Max(gatedFocus, Math.Max(ratioScore, fluxScore)), 0.25, 1.0);
+            }
+
+            var isSilent = st.SilenceDurationSeconds > 0.35 && st.Envelope < 0.015;
+
+            bandMap[st.Band] = new AudioBandAnalysis(
+                Band: st.Band,
+                Level: focusScaled,
+                FocusLevel: gatedFocus,
+                Envelope: Math.Clamp(st.Envelope, 0, 1),
+                Flux: spectralFlux,
+                BeatStrength: beatStrength,
+                BeatTriggered: beatTriggered,
+                IsSilent: isSilent,
+                AgcGain: bandAgcGain);
         }
-        else
-        {
-            _agcPeak = 0.45;
-        }
 
-        var agcGain = ComputeAgcGain(options);
+        // 界面 4 个电平条按当前聚焦频段增益统一归一化，保留各频段间的真实相对能量大小
+        var activeAnalysis = bandMap[options.BandFocus];
+        var displayGain = activeAnalysis.AgcGain;
+        var bassNorm = Math.Clamp(bassPerceptual * displayGain, 0, 1);
+        var midNorm = Math.Clamp(midPerceptual * displayGain, 0, 1);
+        var trebleNorm = Math.Clamp(treblePerceptual * displayGain, 0, 1);
+        var fullNorm = Math.Clamp(fullPerceptual * displayGain, 0, 1);
+        var totalNorm = Math.Clamp(totalPerceptual * displayGain, 0, 1);
 
-        var bassNorm = Math.Clamp(bassPerceptual * agcGain, 0, 1);
-        var midNorm = Math.Clamp(midPerceptual * agcGain, 0, 1);
-        var trebleNorm = Math.Clamp(treblePerceptual * agcGain, 0, 1);
-        var totalNorm = Math.Clamp(totalPerceptual * agcGain, 0, 1);
-        var focusScaled = Math.Clamp(rawFocus * agcGain, 0, 1);
-
-        // 噪音门限（软拐点）：既防止底噪触发，也避免临界音量处阶跃抖动
-        var gate = Math.Clamp(options.NoiseGate, 0, 0.45);
-        var gatedFocus = focusScaled <= gate
-            ? 0.0
-            : Math.Clamp((focusScaled - gate) / Math.Max(0.05, 1.0 - gate), 0, 1);
-
-        // 原始 RMS 极低时强制判定静音（防止超低底噪在 AGC 下漏过门限）
-        if (rms < 0.0008)
-            gatedFocus = 0.0;
-
-        if (gatedFocus <= 0.005)
-            _silenceDurationSeconds += hopDt;
-        else
-            _silenceDurationSeconds = 0;
-
-        // 快起慢落非对称包络（ASMR/人声需要柔和的落尾，不能掉得太硬）
-        var attackTau = 0.025 + (options.Smoothness * 0.085);
-        var releaseTau = 0.14 + (options.Smoothness * 0.50);
-        var envTau = gatedFocus >= _envelope ? attackTau : releaseTau;
-        var envAlpha = 1.0 - Math.Exp(-hopDt / envTau);
-        _envelope += (gatedFocus - _envelope) * envAlpha;
-
-        // 频段条平滑显示
         var meterAlpha = 1.0 - Math.Exp(-hopDt / 0.065);
         _bassSmoothed += (bassNorm - _bassSmoothed) * meterAlpha;
         _midSmoothed += (midNorm - _midSmoothed) * meterAlpha;
         _trebleSmoothed += (trebleNorm - _trebleSmoothed) * meterAlpha;
+        _fullSmoothed += (fullNorm - _fullSmoothed) * meterAlpha;
         _totalSmoothed += (totalNorm - _totalSmoothed) * meterAlpha;
-
-        // 瞬态 / 鼓点检测：直接基于未削顶的原始 FFT 逐频点正谱通量（Spectral Flux）+ 快/慢原始频段能量比。
-        // 避免受 AGC 削顶和对数压缩影响，即使在响度饱满的音乐或带 BGM 的视频中也能稳定抓到鼓点与瞬态起音。
-        var (focusMinHz, focusMaxHz) = options.BandFocus switch
-        {
-            AudioBandFocus.BassBeat => (20.0, 160.0),
-            AudioBandFocus.TrebleBreath => (2000.0, 8000.0),
-            AudioBandFocus.FullBalanced => (60.0, 4000.0),
-            _ => (150.0, 3500.0), // VoiceAsmr
-        };
-        var rawFocusLinear = options.BandFocus switch
-        {
-            AudioBandFocus.BassBeat => bassEnergy,
-            AudioBandFocus.TrebleBreath => trebleEnergy,
-            AudioBandFocus.FullBalanced => fullEnergy,
-            _ => midEnergy,
-        };
-
-        var spectralFlux = ComputeBandSpectralFlux(focusMinHz, focusMaxHz, binHz, half);
-
-        // 快包络（22ms，能接住 2~3 帧长的低音鼓起音）vs 慢基线（360ms）
-        var fastAlpha = 1.0 - Math.Exp(-hopDt / 0.022);
-        var slowAlpha = 1.0 - Math.Exp(-hopDt / 0.36);
-        _rawFocusFast += (rawFocusLinear - _rawFocusFast) * fastAlpha;
-        _rawFocusSlow += (Math.Max(0.004, rawFocusLinear) - _rawFocusSlow) * slowAlpha;
-
-        var fluxSlowAlpha = 1.0 - Math.Exp(-hopDt / 0.40);
-        var prevFluxSlow = _spectralFluxSlow;
-        _spectralFluxSlow += (Math.Max(0.004, spectralFlux) - _spectralFluxSlow) * fluxSlowAlpha;
-
-        // 灵敏度适当降低触发门槛，让轻柔的 ASMR/人声也能轻松调出踩点感
-        var sensFactor = Math.Clamp(1.0 / Math.Sqrt(Math.Max(0.3, options.Sensitivity)), 0.65, 1.45);
-        var energyRatio = _rawFocusFast / Math.Max(0.004, _rawFocusSlow);
-        var energyJump = _rawFocusFast - _rawFocusSlow;
-        var energyOnset = energyRatio > (1.22 * sensFactor) && energyJump > (0.006 * sensFactor);
-        var fluxOnset = spectralFlux > Math.Max(0.010 * sensFactor, prevFluxSlow * (1.55 * sensFactor));
-
-        var cooldownSeconds = Math.Max(0.08, options.BeatCooldownMs / 1000.0);
-        var beatTriggered = rms >= 0.0012
-            && gatedFocus > 0.04
-            && (energyOnset || fluxOnset)
-            && _secondsSinceLastBeat >= cooldownSeconds;
-
-        var beatStrength = 0.0;
-        if (beatTriggered)
-        {
-            _secondsSinceLastBeat = 0;
-            var ratioScore = Math.Clamp((energyRatio - 1.0) * 0.75, 0.0, 1.0);
-            var fluxScore = Math.Clamp(spectralFlux / Math.Max(0.015, prevFluxSlow * 2.8), 0.0, 1.0);
-            beatStrength = Math.Clamp(Math.Max(gatedFocus, Math.Max(ratioScore, fluxScore)), 0.25, 1.0);
-        }
-
-        var isSilent = _silenceDurationSeconds > 0.35 && _envelope < 0.015;
 
         _latestFrame = new AudioAnalysisFrame(
             TotalLevel: _totalSmoothed,
             BassLevel: _bassSmoothed,
             MidLevel: _midSmoothed,
             TrebleLevel: _trebleSmoothed,
-            FocusLevel: gatedFocus,
-            Envelope: Math.Clamp(_envelope, 0, 1),
-            Flux: spectralFlux,
-            BeatStrength: beatStrength,
-            BeatTriggered: beatTriggered,
-            IsSilent: isSilent,
-            AgcGain: agcGain);
+            FocusLevel: activeAnalysis.FocusLevel,
+            Envelope: activeAnalysis.Envelope,
+            Flux: activeAnalysis.Flux,
+            BeatStrength: activeAnalysis.BeatStrength,
+            BeatTriggered: activeAnalysis.BeatTriggered,
+            IsSilent: activeAnalysis.IsSilent,
+            AgcGain: activeAnalysis.AgcGain,
+            FullLevel: _fullSmoothed,
+            BandAnalyses: bandMap);
 
         return _latestFrame;
     }
 
-    private double ComputeBandSpectralFlux(double minHz, double maxHz, double binHz, int half)
+    private double GetSmoothedMeterForBand(AudioBandFocus band) => band switch
     {
-        var startBin = Math.Clamp((int)Math.Floor(minHz / binHz), 1, half - 1);
-        var endBin = Math.Clamp((int)Math.Ceiling(maxHz / binHz), startBin, half - 1);
+        AudioBandFocus.BassBeat => _bassSmoothed,
+        AudioBandFocus.TrebleBreath => _trebleSmoothed,
+        AudioBandFocus.FullBalanced => _fullSmoothed,
+        _ => _midSmoothed,
+    };
 
-        var fluxSum = 0.0;
+    private void ComputeAllBandSpectralFlux(
+        double binHz,
+        int half,
+        out double bassFlux,
+        out double midFlux,
+        out double trebleFlux,
+        out double fullFlux)
+    {
+        var bassStart = Math.Clamp((int)Math.Floor(20.0 / binHz), 1, half - 1);
+        var bassEnd = Math.Clamp((int)Math.Ceiling(160.0 / binHz), bassStart, half - 1);
+        var midStart = Math.Clamp((int)Math.Floor(150.0 / binHz), 1, half - 1);
+        var midEnd = Math.Clamp((int)Math.Ceiling(3500.0 / binHz), midStart, half - 1);
+        var trebleStart = Math.Clamp((int)Math.Floor(2000.0 / binHz), 1, half - 1);
+        var trebleEnd = Math.Clamp((int)Math.Ceiling(8000.0 / binHz), trebleStart, half - 1);
+        var fullStart = Math.Clamp((int)Math.Floor(60.0 / binHz), 1, half - 1);
+        var fullEnd = Math.Clamp((int)Math.Ceiling(4000.0 / binHz), fullStart, half - 1);
+
+        double bSum = 0, mSum = 0, tSum = 0, fSum = 0;
         for (var bin = 1; bin < half; bin++)
         {
             var mag = _fftBuffer[bin].Magnitude / (FftSize * 0.25);
-            if (bin >= startBin && bin <= endBin)
+            var diff = mag - _prevBinMags[bin];
+            if (diff > 0)
             {
-                var diff = mag - _prevBinMags[bin];
-                if (diff > 0)
-                    fluxSum += diff;
+                if (bin >= bassStart && bin <= bassEnd) bSum += diff;
+                if (bin >= midStart && bin <= midEnd) mSum += diff;
+                if (bin >= trebleStart && bin <= trebleEnd) tSum += diff;
+                if (bin >= fullStart && bin <= fullEnd) fSum += diff;
             }
             _prevBinMags[bin] = mag;
         }
 
-        // 按频段 bin 数量的平方根归一，避免宽频段（人声）比窄频段（低音）天然大很多倍
-        var binCount = Math.Max(1, endBin - startBin + 1);
-        return fluxSum / Math.Sqrt(binCount);
+        bassFlux = bSum / Math.Sqrt(Math.Max(1, bassEnd - bassStart + 1));
+        midFlux = mSum / Math.Sqrt(Math.Max(1, midEnd - midStart + 1));
+        trebleFlux = tSum / Math.Sqrt(Math.Max(1, trebleEnd - trebleStart + 1));
+        fullFlux = fSum / Math.Sqrt(Math.Max(1, fullEnd - fullStart + 1));
     }
 
-    private double ComputeAgcGain(AudioReactiveOptions options)
+    private static double ComputeAgcGain(double agcPeak, AudioReactiveOptions options)
     {
-        var baseGain = options.EnableAgc ? (0.72 / Math.Max(0.055, _agcPeak)) : 1.35;
+        var baseGain = options.EnableAgc ? (0.72 / Math.Max(0.055, agcPeak)) : 1.35;
         return Math.Clamp(baseGain * options.Sensitivity, 0.25, 10.0);
     }
 
@@ -358,12 +465,10 @@ internal sealed class AudioSpectrumAnalyzer
         var sumSq = 0.0;
         for (var bin = startBin; bin <= endBin; bin++)
         {
-            // 按单边幅值谱归一（除以 FftSize/4 补偿 Hann 窗 0.5 增益）
             var mag = _fftBuffer[bin].Magnitude / (FftSize * 0.25);
             sumSq += mag * mag;
         }
 
-        // Parseval 频段能量（开根号得该频段等效振幅）
         return Math.Sqrt(sumSq);
     }
 
@@ -372,15 +477,15 @@ internal sealed class AudioSpectrumAnalyzer
         if (amplitude <= 1e-6)
             return 0;
 
-        // log1p 压缩：小音量灵敏、大音量不轻易顶死
         return Math.Clamp(Math.Log(1.0 + (amplitude * 14.0)) / Math.Log(15.0), 0, 1);
     }
+
+    private static AudioAnalysisFrame CreateSilentFrame() => new(0, 0, 0, 0, 0, 0, 0, 0, false, true, 1.0, 0.0, null);
 
     private static void ComputeFftInPlace(Complex[] buffer)
     {
         var n = buffer.Length;
 
-        // 位反转重排
         var j = 0;
         for (var i = 0; i < n; i++)
         {
@@ -396,7 +501,6 @@ internal sealed class AudioSpectrumAnalyzer
             j |= bit;
         }
 
-        // Cooley-Tukey 蝶形运算
         for (var len = 2; len <= n; len <<= 1)
         {
             var angle = -2.0 * Math.PI / len;
