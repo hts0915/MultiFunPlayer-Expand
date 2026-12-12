@@ -65,7 +65,12 @@ internal sealed class Bootstrapper : Bootstrapper<RootViewModel>
         builder.Bind<SettingsViewModel>().ToSelf().InSingletonScope();
         builder.Bind<StartupConnectionSettingsViewModel>().ToSelf().InSingletonScope();
         builder.Bind<ButtplugServerSettingsViewModel>().ToSelf().InSingletonScope();
+        builder.Bind<TCodeUdpServerSettingsViewModel>().ToSelf().InSingletonScope();
         builder.Bind<AiControlSettingsViewModel>().ToSelf().InSingletonScope();
+        builder.Bind<AudioReactiveViewModel>().ToSelf().InSingletonScope();
+        builder.Bind<GameSkeletonViewModel>().ToSelf().InSingletonScope();
+        builder.Bind<OsrSimulatorBus>().ToSelf().InSingletonScope();
+        builder.Bind<OsrSimulatorViewModel>().ToSelf().InSingletonScope();
         builder.Bind<ScriptViewModel>().And<IDeviceAxisValueProvider>().And<IScriptOverrideController>().To<ScriptViewModel>().InSingletonScope();
 
         builder.Bind<IMediaSource>().ToAllImplementations().InSingletonScope();

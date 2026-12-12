@@ -49,7 +49,9 @@ internal sealed class ButtplugServerSettingsViewModel : Screen, IHandle<Settings
     /// <summary>外部软件断开、控制权交还给脚本（「输出目标」面板用来提示用户）。</summary>
     public event Action ClientReleasedControl;
 
-    public bool IsRunning => _server?.IsRunning ?? false;    public int ClientCount => _server?.ClientCount ?? 0;
+    public bool IsRunning => _server?.IsRunning ?? false;
+    public bool HasTakenOverAxes => _server?.HasTakenOverAxes ?? false;
+    public int ClientCount => _server?.ClientCount ?? 0;
     public string ListenAddress => _server?.ListenAddress ?? $"ws://127.0.0.1:{Port}";
     public string LastCommand => _server?.LastCommand;
     public string LastError => _server?.LastError;

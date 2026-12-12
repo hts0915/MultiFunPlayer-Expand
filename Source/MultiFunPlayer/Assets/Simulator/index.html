@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OSR 3D 模拟器</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #141821;
+      font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif;
+      color: #e6ebf5;
+    }
+    body.light {
+      background: #eceff4;
+      color: #1f2937;
+    }
+    #stage {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+    }
+    #canvas-host {
+      width: 100%;
+      height: 100%;
+      cursor: grab;
+    }
+    #canvas-host:active {
+      cursor: grabbing;
+    }
+    #canvas-host canvas {
+      display: block;
+      width: 100% !important;
+      height: 100% !important;
+    }
+    .hud-top {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      right: 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      pointer-events: none;
+      gap: 6px;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: rgba(15, 20, 30, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      backdrop-filter: blur(6px);
+      color: #e6ebf5;
+    }
+    body.light .pill {
+      background: rgba(255, 255, 255, 0.84);
+      border-color: rgba(15, 23, 42, 0.12);
+      color: #1f2937;
+    }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #9ca3af;
+    }
+    .dot.virtual { background: #22c55e; box-shadow: 0 0 8px rgba(34, 197, 94, 0.8); }
+    .dot.preview { background: #3b82f6; box-shadow: 0 0 8px rgba(59, 130, 246, 0.7); }
+    .hud-bottom {
+      position: absolute;
+      left: 8px;
+      right: 8px;
+      bottom: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      pointer-events: none;
+    }
+    .axes-grid {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 4px;
+    }
+    .axis-chip {
+      padding: 3px 4px;
+      border-radius: 5px;
+      background: rgba(15, 20, 30, 0.70);
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      text-align: center;
+      font-variant-numeric: tabular-nums;
+    }
+    body.light .axis-chip {
+      background: rgba(255, 255, 255, 0.82);
+      border-color: rgba(15, 23, 42, 0.10);
+    }
+    .axis-name {
+      font-size: 9px;
+      opacity: 0.72;
+      line-height: 1.1;
+    }
+    .axis-val {
+      font-size: 11px;
+      font-weight: 700;
+      line-height: 1.2;
+    }
+    .hint {
+      font-size: 10px;
+      opacity: 0.6;
+      text-align: right;
+      padding-right: 2px;
+    }
+    #error-box {
+      position: absolute;
+      inset: 16px;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 16px;
+      border-radius: 8px;
+      background: rgba(127, 29, 29, 0.88);
+      color: #fff;
+      font-size: 12px;
+      line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <div id="canvas-host"></div>
+
+    <div class="hud-top">
+      <div class="pill">
+        <span id="status-dot" class="dot"></span>
+        <span id="status-text">就绪</span>
+      </div>
+      <div class="pill" id="model-badge">SR6</div>
+    </div>
+
+    <div class="hud-bottom">
+      <div class="axes-grid">
+        <div class="axis-chip"><div class="axis-name">L0 上下</div><div class="axis-val" id="val-L0">50%</div></div>
+        <div class="axis-chip"><div class="axis-name">L1 前后</div><div class="axis-val" id="val-L1">50%</div></div>
+        <div class="axis-chip"><div class="axis-name">L2 左右</div><div class="axis-val" id="val-L2">50%</div></div>
+        <div class="axis-chip"><div class="axis-name">R0 扭转</div><div class="axis-val" id="val-R0">50%</div></div>
+        <div class="axis-chip"><div class="axis-name">R1 翻滚</div><div class="axis-val" id="val-R1">50%</div></div>
+        <div class="axis-chip"><div class="axis-name">R2 俯仰</div><div class="axis-val" id="val-R2">50%</div></div>
+      </div>
+      <div class="hint">左键旋转 · 右键平移 · 滚轮缩放 · 双击重置视角</div>
+    </div>
+
+    <div id="error-box"></div>
+  </div>
+
+  <script type="module">
+    import { OSREmulator } from './osr-emu.dist.module.min.js';
+    import { OfsSleeveSimulator } from './ofs-sleeve.min.js';
+
+    const hostEl = document.getElementById('canvas-host');
+    const statusDot = document.getElementById('status-dot');
+    const statusText = document.getElementById('status-text');
+    const modelBadge = document.getElementById('model-badge');
+    const errorBox = document.getElementById('error-box');
+
+    const axisEls = {
+      L0: document.getElementById('val-L0'),
+      L1: document.getElementById('val-L1'),
+      L2: document.getElementById('val-L2'),
+      R0: document.getElementById('val-R0'),
+      R1: document.getElementById('val-R1'),
+      R2: document.getElementById('val-R2'),
+    };
+
+    let osr = null;
+    let currentModel = 'SR6';
+    let isDark = true;
+    let defaultCamPos = null;
+    let defaultTarget = null;
+    let modelCenter = null;
+    let modelFitDist = 420;
+    let lastAxes = { L0: 0.5, L1: 0.5, L2: 0.5, R0: 0.5, R1: 0.5, R2: 0.5 };
+
+    function showError(msg) {
+      errorBox.textContent = msg;
+      errorBox.style.display = 'flex';
+    }
+
+    function applyTheme(dark) {
+      isDark = !!dark;
+      document.body.classList.toggle('light', !isDark);
+      if (osr && typeof osr.setTheme === 'function') {
+        osr.setTheme(isDark);
+      } else if (osr && osr.renderer) {
+        osr.renderer.setClearColor(isDark ? 0x141821 : 0xeceff4, 1);
+      }
+    }
+
+    function computeSceneBounds(scene) {
+      scene.updateMatrixWorld(true);
+      let minX = Infinity, minY = Infinity, minZ = Infinity;
+      let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+      let found = false;
+
+      scene.traverse((obj) => {
+        if (!obj || !obj.isMesh || !obj.geometry) return;
+        const geo = obj.geometry;
+        if (!geo.boundingBox) geo.computeBoundingBox();
+        const bb = geo.boundingBox;
+        if (!bb) return;
+
+        const m = obj.matrixWorld.elements;
+        const xs = [bb.min.x, bb.max.x];
+        const ys = [bb.min.y, bb.max.y];
+        const zs = [bb.min.z, bb.max.z];
+
+        for (let ix = 0; ix < 2; ix++) {
+          for (let iy = 0; iy < 2; iy++) {
+            for (let iz = 0; iz < 2; iz++) {
+              const x = xs[ix], y = ys[iy], z = zs[iz];
+              const wx = m[0] * x + m[4] * y + m[8] * z + m[12];
+              const wy = m[1] * x + m[5] * y + m[9] * z + m[13];
+              const wz = m[2] * x + m[6] * y + m[10] * z + m[14];
+              if (wx < minX) minX = wx;
+              if (wy < minY) minY = wy;
+              if (wz < minZ) minZ = wz;
+              if (wx > maxX) maxX = wx;
+              if (wy > maxY) maxY = wy;
+              if (wz > maxZ) maxZ = wz;
+              found = true;
+            }
+          }
+        }
+      });
+
+      if (!found) return null;
+      const cx = (minX + maxX) * 0.5;
+      const cy = (minY + maxY) * 0.5;
+      const cz = (minZ + maxZ) * 0.5;
+      const dx = maxX - minX;
+      const dy = maxY - minY;
+      const dz = maxZ - minZ;
+      const radius = Math.sqrt(dx * dx + dy * dy + dz * dz) * 0.5;
+      return { center: { x: cx, y: cy, z: cz }, radius };
+    }
+
+    function computeFitDistance(camera, radius) {
+      const vFovRad = ((camera?.fov || 50) * Math.PI) / 180;
+      const aspect = Math.max(0.25, camera?.aspect || 1);
+      const hFovRad = 2 * Math.atan(Math.tan(vFovRad * 0.5) * aspect);
+      const limitingHalfFov = Math.min(vFovRad, hFovRad) * 0.5;
+      return (radius / Math.sin(limitingHalfFov)) * 1.18;
+    }
+
+    function mountModel(modelName) {
+      const normalized = (modelName || 'SR6').toUpperCase();
+      currentModel = ['SR6', 'OSR2', 'SSR1', 'SLEEVE'].includes(normalized) ? normalized : 'SR6';
+      modelBadge.textContent = currentModel === 'OSR2'
+        ? 'OSR2+'
+        : currentModel === 'SLEEVE'
+          ? 'OFS 简约套筒'
+          : currentModel;
+
+      if (osr) {
+        try { osr.destroy(); } catch { /* ignore */ }
+        osr = null;
+      }
+
+      try {
+        if (currentModel === 'SLEEVE') {
+          osr = new OfsSleeveSimulator(hostEl, { dark: isDark });
+          defaultCamPos = null;
+          defaultTarget = null;
+          modelCenter = null;
+          osr.setAxes(lastAxes, 0);
+        } else {
+          osr = new OSREmulator(hostEl, { model: currentModel });
+          if (osr.renderer) {
+            osr.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+            osr.renderer.setClearColor(isDark ? 0x141821 : 0xeceff4, 1);
+          }
+          // 切换模型后立刻同步到当前轴位置，再计算真实包围盒中心
+          writeAxisValues(lastAxes, 0);
+          if (osr.scene && osr.camera && osr.controls) {
+            // 先执行一次模型位置更新再算包围盒，保证中心精准
+            if (osr.osrModel && typeof osr.osrModel.preRender === 'function') {
+              osr.osrModel.preRender(osr.axes, { L0: 1, L1: 1, L2: 1, R0: 1, R1: 1, R2: 1 });
+            }
+            const bounds = computeSceneBounds(osr.scene);
+            if (bounds) {
+              modelCenter = bounds.center;
+              modelFitDist = computeFitDistance(osr.camera, bounds.radius);
+            } else {
+              modelCenter = {
+                x: osr.controls.target.x,
+                y: osr.controls.target.y,
+                z: osr.controls.target.z,
+              };
+              modelFitDist = osr.camera.position.distanceTo(osr.controls.target);
+            }
+            defaultCamPos = osr.camera.position.clone();
+            defaultTarget = osr.controls.target.clone();
+            osr.controls.enableDamping = true;
+            osr.controls.dampingFactor = 0.08;
+            setCameraPreset('iso');
+          }
+        }
+        errorBox.style.display = 'none';
+      } catch (err) {
+        showError('3D 模型初始化失败：' + (err?.message || String(err)));
+      }
+    }
+
+    function setCameraPreset(preset) {
+      if (!osr) return;
+      if (typeof osr.setCameraPreset === 'function') {
+        osr.setCameraPreset(preset);
+        return;
+      }
+      if (!osr.camera || !osr.controls) return;
+
+      // 使用模型真实 3D 包围盒几何中心作为旋转/居中锚点，确保六视图与斜视全部稳稳落在画面正中央
+      const bounds = osr.scene ? computeSceneBounds(osr.scene) : null;
+      const c = bounds ? bounds.center : (modelCenter || osr.controls.target);
+      const dist = bounds ? computeFitDistance(osr.camera, bounds.radius) : modelFitDist;
+
+      switch (preset) {
+        case 'front':
+          // osr-emu (SR6 / OSR2 / SSR1) 为 Z-up 坐标系，正面朝向 +Y
+          osr.camera.position.set(c.x, c.y + dist, c.z);
+          break;
+        case 'back':
+          osr.camera.position.set(c.x, c.y - dist, c.z);
+          break;
+        case 'left':
+          osr.camera.position.set(c.x + dist, c.y, c.z);
+          break;
+        case 'right':
+        case 'side':
+          osr.camera.position.set(c.x - dist, c.y, c.z);
+          break;
+        case 'top':
+          // 极小 +Y 偏移避免 Z 轴极点奇异，同时画面视觉保持正中
+          osr.camera.position.set(c.x, c.y + dist * 0.002, c.z + dist);
+          break;
+        case 'bottom':
+          osr.camera.position.set(c.x, c.y + dist * 0.002, c.z - dist);
+          break;
+        case 'reset':
+        case 'iso':
+        default: {
+          // 沿 osr-emu 原装斜视方向，以真实几何中心为靶点居中摆放
+          const dir = { x: 0.53, y: 0.78, z: 0.33 };
+          osr.camera.position.set(
+            c.x + dir.x * dist,
+            c.y + dir.y * dist,
+            c.z + dir.z * dist
+          );
+          break;
+        }
+      }
+
+      osr.controls.target.set(c.x, c.y, c.z);
+      // 切换瞬间关闭阻尼刷新一次，消除此前鼠标拖拽残留惯性导致的偏移
+      const prevDamping = osr.controls.enableDamping;
+      osr.controls.enableDamping = false;
+      osr.controls.update();
+      osr.controls.enableDamping = prevDamping;
+    }
+
+    function formatTCodeVal(v) {
+      const clamped = Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0.5));
+      return String(Math.round(clamped * 9999)).padStart(4, '0');
+    }
+
+    function updateAxisHud(values) {
+      if (!values) return;
+      for (const k of ['L0', 'L1', 'L2', 'R0', 'R1', 'R2']) {
+        if (typeof values[k] === 'number' && Number.isFinite(values[k])) {
+          lastAxes[k] = values[k];
+          if (axisEls[k]) axisEls[k].textContent = Math.round(values[k] * 100) + '%';
+        }
+      }
+    }
+
+    function writeAxisValues(values, intervalMs) {
+      updateAxisHud(values);
+      if (!osr) return;
+      const parts = [];
+      const suffix = intervalMs > 0 ? `I${Math.round(intervalMs)}` : '';
+      for (const k of ['L0', 'L1', 'L2', 'R0', 'R1', 'R2']) {
+        if (typeof values[k] === 'number' && Number.isFinite(values[k])) {
+          parts.push(`${k}${formatTCodeVal(values[k])}${suffix}`);
+        }
+      }
+      if (parts.length > 0) {
+        osr.write(parts.join(' ') + '\n');
+      }
+    }
+
+    function updateStatus(source, label) {
+      statusDot.className = 'dot' + (source === 'virtual' ? ' virtual' : source === 'preview' ? ' preview' : '');
+      statusText.textContent = label || (source === 'virtual' ? '虚拟设备驱动中' : source === 'preview' ? '主轴实时预览' : '待机');
+    }
+
+    hostEl.addEventListener('dblclick', () => setCameraPreset('reset'));
+
+    function handleHostMessage(msg) {
+      if (!msg || typeof msg !== 'object') return;
+
+      if (msg.type === 'frame') {
+        if (msg.values) updateAxisHud(msg.values);
+        if (msg.tcode && osr) {
+          const line = msg.tcode.endsWith('\n') ? msg.tcode : (msg.tcode + '\n');
+          osr.write(line);
+        } else if (msg.values) {
+          writeAxisValues(msg.values, msg.intervalMs || 0);
+        }
+        if (msg.source) updateStatus(msg.source, msg.statusText);
+      } else if (msg.type === 'status') {
+        updateStatus(msg.source, msg.statusText);
+      } else if (msg.type === 'model') {
+        mountModel(msg.model);
+      } else if (msg.type === 'camera') {
+        setCameraPreset(msg.preset);
+      } else if (msg.type === 'theme') {
+        applyTheme(msg.dark);
+      }
+    }
+
+    if (window.chrome && window.chrome.webview) {
+      window.chrome.webview.addEventListener('message', (event) => {
+        try {
+          const payload = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
+          handleHostMessage(payload);
+        } catch (err) {
+          console.error('Failed to handle simulator message:', err);
+        }
+      });
+    }
+
+    mountModel('SR6');
+    updateStatus('idle', '等待数据');
+
+    if (window.chrome && window.chrome.webview) {
+      window.chrome.webview.postMessage(JSON.stringify({ type: 'ready' }));
+    }
+  </script>
+</body>
+</html>

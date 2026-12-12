@@ -1,32 +1,129 @@
 using MultiFunPlayer.Common;
 using MultiFunPlayer.Plugin;
+using MultiFunPlayer.UI.Controls.Views;
 using PropertyChanged;
 using Stylet;
+using Stylet.Xaml;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Windows;
 
 namespace MultiFunPlayer.UI.Controls.ViewModels;
+
+internal sealed class LeftPanelTabItem : PropertyChangedBase
+{
+    private readonly Func<UIElement> _builtInViewFactory;
+    private UIElement _builtInView;
+
+    public PluginContainer PluginContainer { get; }
+    public string DisplayName => PluginContainer?.DisplayName ?? _builtInDisplayName;
+    public int Order => PluginContainer?.Order ?? _builtInOrder;
+
+    public UIElement View
+    {
+        get
+        {
+            if (PluginContainer != null)
+                return PluginContainer.View;
+
+            return _builtInView ??= _builtInViewFactory?.Invoke();
+        }
+    }
+
+    private readonly string _builtInDisplayName;
+    private readonly int _builtInOrder;
+
+    private LeftPanelTabItem(PluginContainer container)
+    {
+        PluginContainer = container;
+        container.PropertyChanged += HandlePluginContainerPropertyChanged;
+    }
+
+    private LeftPanelTabItem(string displayName, int order, Func<UIElement> viewFactory)
+    {
+        _builtInDisplayName = displayName;
+        _builtInOrder = order;
+        _builtInViewFactory = viewFactory;
+    }
+
+    public static LeftPanelTabItem FromPlugin(PluginContainer container) => new(container);
+    public static LeftPanelTabItem FromBuiltIn(string displayName, int order, Func<UIElement> viewFactory)
+        => new(displayName, order, viewFactory);
+
+    public void Detach()
+    {
+        if (PluginContainer != null)
+            PluginContainer.PropertyChanged -= HandlePluginContainerPropertyChanged;
+    }
+
+    private void HandlePluginContainerPropertyChanged(object sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(PluginContainer.View))
+            NotifyOfPropertyChange(nameof(View));
+        else if (e.PropertyName == nameof(PluginContainer.DisplayName))
+            NotifyOfPropertyChange(nameof(DisplayName));
+    }
+}
 
 internal sealed class PluginViewModel : Conductor<PluginContainer>.Collection.OneActive, IHandle<SettingsMessage>
 {
     private static readonly NLog.Logger Logger = NLog.LogManager.GetCurrentClassLogger();
 
     private readonly IReadOnlyObservableConcurrentCollection<PluginContainer> _source;
+    private readonly Dictionary<PluginContainer, LeftPanelTabItem> _pluginTabMap = [];
+    private readonly LeftPanelTabItem _audioReactiveTab;
+    private readonly LeftPanelTabItem _gameSkeletonTab;
+    private readonly LeftPanelTabItem _osrSimulatorTab;
 
     // 插件面板标题栏的展开/收起状态。媒体源、输出目标那些同类属性都会存进配置，
     // 这里原来漏了 —— 所以插件（例如预设脚本）每次启动都是收起状态。
     public bool ContentVisible { get; set; } = true;
 
-    public PluginViewModel(IPluginManager pluginManager, IEventAggregator eventAggregator)
+    public ObservableCollection<LeftPanelTabItem> TabItems { get; } = [];
+    public LeftPanelTabItem SelectedTabItem { get; set; }
+
+    public PluginViewModel(
+        IPluginManager pluginManager,
+        AudioReactiveViewModel audioReactive,
+        GameSkeletonViewModel gameSkeleton,
+        OsrSimulatorViewModel osrSimulator,
+        IEventAggregator eventAggregator)
     {
+        _audioReactiveTab = LeftPanelTabItem.FromBuiltIn("音频律动", order: 200, () =>
+        {
+            var view = new AudioReactiveView { DataContext = audioReactive };
+            Stylet.Xaml.View.SetActionTarget(view, audioReactive);
+            return view;
+        });
+
+        _gameSkeletonTab = LeftPanelTabItem.FromBuiltIn("游戏骨架", order: 250, () =>
+        {
+            var view = new GameSkeletonView { DataContext = gameSkeleton };
+            Stylet.Xaml.View.SetActionTarget(view, gameSkeleton);
+            return view;
+        });
+
+        _osrSimulatorTab = LeftPanelTabItem.FromBuiltIn("3D 模拟器", order: 300, () =>
+        {
+            var view = new OsrSimulatorView { DataContext = osrSimulator };
+            Stylet.Xaml.View.SetActionTarget(view, osrSimulator);
+            return view;
+        });
+
         _source = pluginManager.Containers;
         _source.CollectionChanged += OnSourceCollectionChanged;
 
         eventAggregator.Subscribe(this);
 
         OnSourceCollectionChanged(this, new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+    }
+
+    public void OnSelectedTabItemChanged()
+    {
+        if (SelectedTabItem?.PluginContainer is { } container && ActiveItem != container)
+            ActivateItem(container);
     }
 
     public void Handle(SettingsMessage message)
@@ -128,6 +225,45 @@ internal sealed class PluginViewModel : Conductor<PluginContainer>.Collection.On
 
         while (SortedItems.Count > sorted.Count)
             SortedItems.RemoveAt(SortedItems.Count - 1);
+
+        // 同步左侧栏统一标签页集合（外部插件 + 内置「音频律动」「游戏骨架」「3D 模拟器」标签页）
+        var desiredTabs = new List<LeftPanelTabItem>(sorted.Count + 3);
+        foreach (var plugin in sorted)
+        {
+            if (!_pluginTabMap.TryGetValue(plugin, out var wrapper))
+            {
+                wrapper = LeftPanelTabItem.FromPlugin(plugin);
+                _pluginTabMap[plugin] = wrapper;
+            }
+            desiredTabs.Add(wrapper);
+        }
+        desiredTabs.Add(_audioReactiveTab);
+        desiredTabs.Add(_gameSkeletonTab);
+        desiredTabs.Add(_osrSimulatorTab);
+        desiredTabs.Sort((a, b) =>
+        {
+            var cmp = a.Order.CompareTo(b.Order);
+            return cmp != 0 ? cmp : string.Compare(a.DisplayName, b.DisplayName, StringComparison.OrdinalIgnoreCase);
+        });
+
+        for (var i = 0; i < desiredTabs.Count; i++)
+        {
+            var tab = desiredTabs[i];
+            var current = TabItems.IndexOf(tab);
+            if (current == i)
+                continue;
+
+            if (current == -1)
+                TabItems.Insert(i, tab);
+            else
+                TabItems.Move(current, i);
+        }
+
+        while (TabItems.Count > desiredTabs.Count)
+            TabItems.RemoveAt(TabItems.Count - 1);
+
+        if (SelectedTabItem == null && TabItems.Count > 0)
+            SelectedTabItem = TabItems[0];
     }
 
     private void AddItem(PluginContainer item, int index)
@@ -157,6 +293,8 @@ internal sealed class PluginViewModel : Conductor<PluginContainer>.Collection.On
     private void RemoveItem(PluginContainer item)
     {
         item.PropertyChanged -= OnContainerPropertyChanged;
+        if (_pluginTabMap.Remove(item, out var tab))
+            tab.Detach();
         if (Items.Contains(item))
             RemoveItemUnchecked(item);
 
@@ -214,8 +352,15 @@ internal sealed class PluginViewModel : Conductor<PluginContainer>.Collection.On
     /// </summary>
     private void ApplyDefaultActiveItem()
     {
-        if (_defaultActiveItemApplied || Items.Count == 0)
+        if (_defaultActiveItemApplied)
             return;
+
+        if (Items.Count == 0)
+        {
+            if (SelectedTabItem == null && TabItems.Count > 0)
+                SelectedTabItem = TabItems[0];
+            return;
+        }
 
         if (Items.Any(x => x.Order == int.MaxValue))
             return;
@@ -225,6 +370,9 @@ internal sealed class PluginViewModel : Conductor<PluginContainer>.Collection.On
         var first = SortedItems.Count > 0 ? SortedItems[0] : Items[0];
         if (ActiveItem != first)
             ActiveItem = first;
+
+        if (TabItems.Count > 0 && SelectedTabItem != TabItems[0])
+            SelectedTabItem = TabItems[0];
     }
 
     /// <summary>按插件文件名（不含扩展名，如 ScriptPreset / AyvaRandom）展开并切换到对应插件标签页，让界面与 AI 操作同步。</summary>
@@ -244,6 +392,9 @@ internal sealed class PluginViewModel : Conductor<PluginContainer>.Collection.On
             ContentVisible = true;
             if (ActiveItem != match)
                 ActiveItem = match;
+
+            if (_pluginTabMap.TryGetValue(match, out var tab) && SelectedTabItem != tab)
+                SelectedTabItem = tab;
         });
     }
 }

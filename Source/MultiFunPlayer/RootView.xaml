@@ -328,7 +328,7 @@
                                                             <TextBlock VerticalAlignment="Center"
                                                                        FontSize="13"
                                                                        FontWeight="SemiBold"
-                                                                       Text="预设与随机"/>
+                                                                       Text="预设 / 随机 / 律动"/>
                                                         </StackPanel>
                                                     </Button>
 

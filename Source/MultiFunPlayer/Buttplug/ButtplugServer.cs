@@ -50,6 +50,7 @@ internal sealed class ButtplugServer : IDisposable
     public event Action ClientReleasedControl;
 
     public bool IsRunning { get; private set; }
+    public bool HasTakenOverAxes => IsRunning && _bridge.HasTakenOverAxes;
     public int Port => IsRunning ? _boundPort : (_options?.Port ?? ButtplugProtocol.DefaultPort);
     public string ListenAddress => $"ws://127.0.0.1:{Port}";
     public int ClientCount => Volatile.Read(ref _clientCount);

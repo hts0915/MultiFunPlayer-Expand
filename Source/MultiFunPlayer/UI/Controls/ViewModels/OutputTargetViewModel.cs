@@ -33,10 +33,13 @@ internal sealed class OutputTargetViewModel : Conductor<IOutputTarget>.Collectio
 
     public List<Type> AvailableOutputTargetTypes { get; }
 
-    /// <summary>Buttplug 服务器：在「输出目标」面板里就能开关（详细设置在「设置 → Buttplug」）。</summary>
+    /// <summary>Buttplug 服务器：在「输出目标」面板里就能开关（详细设置内联展开）。</summary>
     [Inject] public ButtplugServerSettingsViewModel ButtplugServer { get; set; }
 
-    /// <summary>AI 控制服务：在「输出目标」面板里一键开关与停止 AI 动作（详细设置在「设置 → AI 控制」）。</summary>
+    /// <summary>TCode UDP 接收服务：直接接收 CubiLink / OFS / VAM 等多轴 UDP TCode。</summary>
+    [Inject] public TCodeUdpServerSettingsViewModel TCodeUdpServer { get; set; }
+
+    /// <summary>AI 控制服务：在「输出目标」面板里一键开关与停止 AI 动作（详细设置内联展开）。</summary>
     [Inject] public AiControlSettingsViewModel AiControl { get; set; }
 
     public bool ContentVisible { get; set; }
@@ -203,6 +206,24 @@ internal sealed class OutputTargetViewModel : Conductor<IOutputTarget>.Collectio
             await ConnectAsync(target, ConnectionType.Manual, token);
 
         _semaphores[target].Release();
+    }
+
+    /// <summary>供 3D 模拟器面板一键切换虚拟设备：若尚未添加「虚拟设备」输出目标，则自动添加并连接。</summary>
+    public async Task EnsureAndToggleVirtualTargetAsync()
+    {
+        var target = Items.OfType<VirtualOutputTarget>().FirstOrDefault();
+        if (target == null)
+        {
+            await Execute.OnUIThreadAsync(() => AddItem(typeof(VirtualOutputTarget)));
+            target = Items.OfType<VirtualOutputTarget>().FirstOrDefault();
+        }
+        else
+        {
+            await Execute.OnUIThreadAsync(() => ActivateItem(target));
+        }
+
+        if (target != null)
+            await ToggleConnectAsync(target);
     }
 
     private async Task ConnectAsync(IOutputTarget target, ConnectionType connectionType, CancellationToken token)
@@ -375,6 +396,10 @@ internal sealed class OutputTargetViewModel : Conductor<IOutputTarget>.Collectio
 
     /// <summary>「输出目标」面板上的 Buttplug 服务器「重启」按钮。</summary>
     public void OnRestartButtplugServer() => ButtplugServer?.OnRestart();
+
+    /// <summary>「输出目标」面板上的 TCode UDP 接收服务「重启」与「释放」按钮。</summary>
+    public void OnRestartTCodeUdpServer() => TCodeUdpServer?.OnRestart();
+    public void OnReleaseTCodeUdpControl() => TCodeUdpServer?.OnReleaseControl();
 
     /// <summary>「输出目标」面板上的 AI 控制服务「重启」按钮。</summary>
     public void OnRestartAiControlServer() => AiControl?.OnRestart();

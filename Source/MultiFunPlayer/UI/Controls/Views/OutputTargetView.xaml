@@ -234,6 +234,65 @@
                 </Expander>
             </Border>
 
+            <!-- TCode UDP 接收服务：直接接收 CubiLink / OFS / VAM 等外部多轴 UDP TCode（默认 127.0.0.1:7777） -->
+            <Border Margin="10 0 10 8"
+                    Background="{DynamicResource MaterialDesignToolBarBackground}"
+                    BorderThickness="1.5"
+                    CornerRadius="4"
+                    ClipToBounds="True">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="BorderBrush" Value="Transparent"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding TCodeUdpServer.IsActiveReceiving}" Value="True">
+                                <Setter Property="BorderBrush" Value="#43A047"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <Expander Style="{StaticResource MaterialDesignToolBarExpander}"
+                          Background="Transparent"
+                          IsExpanded="False">
+                    <Expander.Header>
+                        <DockPanel Margin="10 2 0 2" LastChildFill="True">
+                            <CheckBox DockPanel.Dock="Left"
+                                      VerticalAlignment="Center"
+                                      Content="TCode UDP 接收"
+                                      IsChecked="{Binding TCodeUdpServer.Enabled}"
+                                      ToolTip="监听本地 UDP 多轴 TCode（默认 udp://127.0.0.1:7777，完美对接 CubiLink 的 UDP 模式实现完整 6 轴）；点击右侧箭头展开详细设置。"/>
+                            <Button DockPanel.Dock="Right"
+                                    MinWidth="46"
+                                    Margin="2 0 0 0"
+                                    Padding="6 2"
+                                    VerticalAlignment="Center"
+                                    Style="{StaticResource MaterialDesignFlatButton}"
+                                    Click="{s:Action OnRestartTCodeUdpServer}"
+                                    Content="重启"
+                                    ToolTip="修改监听端口后点这里重启 TCode UDP 服务"/>
+                            <Button DockPanel.Dock="Right"
+                                    MinWidth="42"
+                                    Margin="2 0 0 0"
+                                    Padding="4 2"
+                                    VerticalAlignment="Center"
+                                    Style="{StaticResource MaterialDesignFlatButton}"
+                                    Click="{s:Action OnReleaseTCodeUdpControl}"
+                                    Content="释放"
+                                    Visibility="{Binding TCodeUdpServer.HasTakenOverAxes, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                    ToolTip="立即释放 TCode UDP 对各轴的接管"/>
+                            <TextBlock Margin="8 0 0 0"
+                                       VerticalAlignment="Center"
+                                       FontSize="12"
+                                       Opacity="0.78"
+                                       Text="{Binding TCodeUdpServer.StatusText, Mode=OneWay}"
+                                       TextTrimming="CharacterEllipsis"
+                                       ToolTip="{Binding TCodeUdpServer.LastCommand, Mode=OneWay}"/>
+                        </DockPanel>
+                    </Expander.Header>
+
+                    <ContentControl s:View.Model="{Binding TCodeUdpServer}"/>
+                </Expander>
+            </Border>
+
             <!-- AI 控制服务：提供本地 HTTP/WebSocket API 与 MCP 服务，点右侧箭头展开详细配置；AI 操作时边框、按钮与进度条同步变化 -->
             <Border Margin="10 0 10 10"
                     Background="{DynamicResource MaterialDesignToolBarBackground}"

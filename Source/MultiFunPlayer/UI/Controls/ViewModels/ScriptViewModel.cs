@@ -50,6 +50,7 @@ internal sealed class ScriptViewModel : Screen, IDeviceAxisValueProvider, IScrip
     private IReadOnlyDictionary<DeviceAxis, double> _overrideLiveValues;
 
     public bool IsPlaying { get; private set; }
+    public bool HasAnyLoadedScript => AxisKeyframes.Values.Any(k => k?.Count >= 2);
 
     public bool IsOverrideActive { get; private set; }
     public bool IsOverridePaused => _overridePaused;

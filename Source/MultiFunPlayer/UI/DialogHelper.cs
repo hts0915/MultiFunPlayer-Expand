@@ -15,6 +15,10 @@ internal static class DialogHelper
     private static IViewManager ViewManager { get; set; }
     private static ISnackbarMessageQueue SnackbarMessageQueue { get; set; }
     private static HashSet<WeakReference<DialogHost>> LoadedInstances { get; }
+    private static int _openDialogCount;
+
+    public static bool IsAnyDialogOpen => Volatile.Read(ref _openDialogCount) > 0;
+    public static event Action<bool> DialogOpenChanged;
 
     static DialogHelper()
     {
@@ -69,8 +73,18 @@ internal static class DialogHelper
 
             (model as IScreenState)?.Activate();
             var view = ViewManager.CreateAndBindViewForModelIfNecessary(model);
-            result = (TResult)await DialogHost.Show(view, dialogIdentifier);
-            (model as IScreenState)?.Deactivate();
+            if (Interlocked.Increment(ref _openDialogCount) == 1)
+                DialogOpenChanged?.Invoke(true);
+            try
+            {
+                result = (TResult)await DialogHost.Show(view, dialogIdentifier);
+            }
+            finally
+            {
+                if (Interlocked.Decrement(ref _openDialogCount) == 0)
+                    DialogOpenChanged?.Invoke(false);
+                (model as IScreenState)?.Deactivate();
+            }
         });
 
         return result;

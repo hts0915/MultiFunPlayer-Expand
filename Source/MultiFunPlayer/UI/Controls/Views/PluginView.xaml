@@ -13,9 +13,9 @@
              mc:Ignorable="d">
     <material:Card Margin="0 0 0 20"
                    material:ShadowAssist.ShadowDepth="Depth1"
-                   Visibility="{Binding Items.Count, Converter={StaticResource NotZeroToVisibilityConverter}}">
+                   Visibility="{Binding TabItems.Count, Converter={StaticResource NotZeroToVisibilityConverter}}">
         <StackPanel>
-            <controls:NonReloadingTabControl ItemsSource="{Binding SortedItems}" SelectedItem="{Binding ActiveItem}">
+            <controls:NonReloadingTabControl ItemsSource="{Binding TabItems}" SelectedItem="{Binding SelectedTabItem}">
                 <TabControl.ItemTemplate>
                     <DataTemplate>
                         <StackPanel MinWidth="75"

@@ -1,0 +1,2 @@
+; MultiFunPlayer Unreal 3D Skeleton Bridge
+MFP_SkeletonBridge : 1
