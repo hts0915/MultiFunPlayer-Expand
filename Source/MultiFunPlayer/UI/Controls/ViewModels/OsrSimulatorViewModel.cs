@@ -1,6 +1,7 @@
 using MaterialDesignThemes.Wpf;
 using MultiFunPlayer.Common;
 using MultiFunPlayer.OutputTarget;
+using MultiFunPlayer.ScreenRecognition;
 using MultiFunPlayer.Settings;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -30,6 +31,13 @@ internal sealed class OsrSimulatorViewModel : Screen, IHandle<SettingsMessage>, 
     private readonly IContainer _container;
     private readonly OsrSimulatorBus _bus;
     private Window _popupWindow;
+    private readonly Dictionary<string, double> _screenAxes = new(StringComparer.OrdinalIgnoreCase);
+    private long _screenUpdated;
+    private string _screenLabel;
+    private bool _screenArmed;
+    private double? _recognitionX;
+    internal bool IsScreenWindowOpen => _popupWindow != null;
+    internal void SetRecognitionX(double? x) => _recognitionX = x;
     private bool _lastVirtualConnected;
     private bool _loading;
     private bool _disposed;
@@ -153,6 +161,8 @@ internal sealed class OsrSimulatorViewModel : Screen, IHandle<SettingsMessage>, 
 
         try
         {
+            IsWebViewReady = false;
+            InitError = null;
             var simView = new OsrSimulatorView { DataContext = this };
             Stylet.Xaml.View.SetActionTarget(simView, this);
 
@@ -167,6 +177,16 @@ internal sealed class OsrSimulatorViewModel : Screen, IHandle<SettingsMessage>, 
                 WindowStartupLocation = WindowStartupLocation.CenterScreen,
                 Content = simView,
             };
+            if (_recognitionX.HasValue)
+            {
+                // Choose the farther edge once. Never fight manual window placement.
+                var area = SystemParameters.WorkArea;
+                var dpi = VisualTreeHelper.GetDpi(Application.Current.MainWindow);
+                var preferLeft = _recognitionX.Value / dpi.DpiScaleX > area.Left + area.Width / 2;
+                win.WindowStartupLocation = WindowStartupLocation.Manual;
+                win.Left = preferLeft ? area.Left + 12 : Math.Max(area.Left, area.Right - win.Width - 12);
+                win.Top = Math.Max(area.Top, area.Top + (area.Height - win.Height) / 2);
+            }
             win.Closed += (_, _) =>
             {
                 simView.DataContext = null;
@@ -175,6 +195,7 @@ internal sealed class OsrSimulatorViewModel : Screen, IHandle<SettingsMessage>, 
                 if (closedByUser)
                 {
                     _popupWindow = null;
+                    ClearScreenPreview();
                     if (!_disposed && IsVirtualDeviceConnected)
                         _ = DisconnectVirtualOnPopupClosedAsync();
                 }
@@ -209,7 +230,83 @@ internal sealed class OsrSimulatorViewModel : Screen, IHandle<SettingsMessage>, 
 
         var win = _popupWindow;
         _popupWindow = null;
+        ClearScreenPreview();
         try { win.Close(); } catch { }
+    }
+
+    // Opening the 3D monitor does not connect, switch or arm any output.
+    internal void ShowScreenPreview()
+    {
+        var previous = _recognitionX;
+        _recognitionX ??= 0;
+        try { ShowPopupWindow(); }
+        finally { _recognitionX = previous; }
+    }
+
+    internal void ClearScreenPreview()
+    {
+        _screenUpdated = 0;
+        _screenLabel = null;
+        _screenAxes.Clear();
+        _screenArmed = false;
+    }
+
+    internal void UpdateScreenPreview(ScriptViewModel script, FollowMapper mapper,
+        FollowOptions options, AbstractOutputTarget route, long now)
+    {
+        if (_popupWindow == null || _disposed) return;
+        // With an armed virtual-only connection, use the packets actually sent
+        // by VirtualOutputTarget. A physical route takes precedence over it.
+        if (mapper.Armed && route == null && _bus.IsVirtualDeviceConnected)
+        {
+            ClearScreenPreview();
+            _screenArmed = true;
+            return;
+        }
+        var dt = _screenUpdated == 0 ? .016 : (now - _screenUpdated) / 1000.0;
+        if (_screenArmed != mapper.Armed) _screenAxes.Clear();
+        _screenUpdated = now;
+        _screenArmed = mapper.Armed;
+        var state = !mapper.Visible ? "等待定位" : options.Six
+            ? mapper.Ready ? "骨盆六轴" : "骨盆定位中"
+            : options.Skeleton
+            ? mapper.Ready ? "骨架跟踪" : "骨架定位中"
+            : options.Duo
+            ? mapper.Calibration.Calibrated ? "双人跟踪" : "双人校准中"
+            : mapper.Anchored ? "参照估算" : mapper.Estimated ? "短时跟踪" : "跟踪中";
+        _screenLabel = mapper.Armed ? $"输出指令 · {route?.Identifier ?? "主轴"} · {state}" : $"识别试演 · 未输出 · {state}";
+        foreach (var name in FollowOptions.AxisNames)
+        {
+            var current = _screenAxes.GetValueOrDefault(name, .5);
+            if (!DeviceAxis.TryParse(name, out var axis))
+            {
+                _screenAxes[name] = .5;
+                continue;
+            }
+            if (mapper.Armed)
+            {
+                // Script values already include soft start, smart limits and
+                // speed limiting. Map them through the selected output range.
+                var raw = script.GetValue(axis);
+                if (!double.IsFinite(raw)) raw = axis.DefaultValue;
+                if (route != null && route.AxisSettings.TryGetValue(axis, out var range))
+                    raw = range.Enabled ? MathUtils.Lerp(range.Minimum, range.Maximum, raw) : current;
+                _screenAxes[name] = Math.Clamp(raw, 0, 1);
+            }
+            else
+            {
+                // Isolated rehearsal never writes to ScriptViewModel or the output bus.
+                double? offset = options.Enabled(name) ? mapper.Offset(name) : null;
+                var target = offset == null ? .5 : mapper.Visible ? .5 + offset.Value : current;
+                var value = FollowFrame.Approach(current, target, dt);
+                if (script.AxisSettings.TryGetValue(axis, out var settings) && settings.SpeedLimitEnabled)
+                {
+                    var max = Math.Max(0, settings.SpeedLimitUnitsPerSecond) * Math.Clamp(dt, 0, .025);
+                    value = current + Math.Clamp(value - current, -max, max);
+                }
+                _screenAxes[name] = value;
+            }
+        }
     }
 
     public void OnCameraIso() => SendCameraPreset("iso");
@@ -243,6 +340,18 @@ internal sealed class OsrSimulatorViewModel : Screen, IHandle<SettingsMessage>, 
         if (!IsWebViewReady || _disposed)
             return;
 
+        if (_screenLabel != null && Environment.TickCount64 - _screenUpdated <= 150)
+        {
+            LastTCodePreview = _screenLabel;
+            RateText = "60 Hz";
+            WebMessageRequested?.Invoke(JsonConvert.SerializeObject(new
+            {
+                type = "frame", source = _screenArmed ? "virtual" : "preview",
+                statusText = _screenLabel, intervalMs = 16, values = _screenAxes
+            }));
+            return;
+        }
+
         if (_bus.IsVirtualDeviceConnected)
         {
             var snap = _bus.GetLatestSnapshot();
@@ -253,7 +362,7 @@ internal sealed class OsrSimulatorViewModel : Screen, IHandle<SettingsMessage>, 
             {
                 type = "frame",
                 source = "virtual",
-                statusText = $"虚拟设备 · {snap.PacketsPerSecond:0}Hz",
+                statusText = (_screenArmed ? "屏幕跟随 · 虚拟设备" : "虚拟设备") + $" · {snap.PacketsPerSecond:0}Hz",
                 tcode = snap.LastTCodeCommand,
                 intervalMs = snap.IntervalMs,
                 values = snap.AxisValues,

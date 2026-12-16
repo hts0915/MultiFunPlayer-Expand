@@ -24,6 +24,13 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="ScreenRecognition\Runtime.zip;ScreenRecognition\Vision.zip;ScreenRecognition\Models.zip;ScreenRecognition\files.sha256"
+                      LogicalName="Recognition.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="ScreenRecognition\Engine\*.py"
+                      LogicalName="Recognition.Engine.%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Content Include="Assets\Simulator\**\*">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>

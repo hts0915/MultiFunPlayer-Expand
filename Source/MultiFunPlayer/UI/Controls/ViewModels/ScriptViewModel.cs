@@ -48,6 +48,11 @@ internal sealed class ScriptViewModel : Screen, IDeviceAxisValueProvider, IScrip
     private double _overrideDuration;
     private bool _overridePaused;
     private IReadOnlyDictionary<DeviceAxis, double> _overrideLiveValues;
+    private volatile ScreenRecognition.FollowFrame _screenFollow;
+
+    // A separate, expiring contribution. It never replaces another live override
+    // or modifies axis settings, scripts, playback state or their time lines.
+    internal void SetScreenFollow(ScreenRecognition.FollowFrame frame) => _screenFollow = frame;
 
     public bool IsPlaying { get; private set; }
     public bool HasAnyLoadedScript => AxisKeyframes.Values.Any(k => k?.Count >= 2);
@@ -159,6 +164,10 @@ internal sealed class ScriptViewModel : Screen, IDeviceAxisValueProvider, IScrip
 
         bool UpdateValues()
         {
+            var follow = _screenFollow;
+            if (follow != null && (IsOverrideActive || (IsPlaying && HasAnyLoadedScript)))
+                follow = null;
+            var followNow = follow == null ? 0 : Environment.TickCount64;
             if (IsPlaying)
             {
                 _internalMediaPosition += deltaTime * PlaybackSpeed;
@@ -346,11 +355,17 @@ internal sealed class ScriptViewModel : Screen, IDeviceAxisValueProvider, IScrip
             {
                 context.Value = context.LastValue;
 
-                var autoHomeAllowed = CheckIfAutoHomeAllowed();
+                var target = settings.BypassScript ? null : follow?.Target(axis.Name, followNow);
+                var autoHomeAllowed = !target.HasValue && CheckIfAutoHomeAllowed();
                 if (!autoHomeAllowed)
                     ResetAutoHome();
 
-                ApplyValues();
+                if (target.HasValue)
+                {
+                    var from = double.IsFinite(context.LastValue) ? context.LastValue : axis.DefaultValue;
+                    context.Value = ScreenRecognition.FollowFrame.Approach(from, target.Value, deltaTime);
+                }
+                else ApplyValues();
                 if (autoHomeAllowed)
                     UpdateAutoHome();
 

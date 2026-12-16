@@ -75,6 +75,8 @@ internal sealed class PluginViewModel : Conductor<PluginContainer>.Collection.On
     private readonly Dictionary<PluginContainer, LeftPanelTabItem> _pluginTabMap = [];
     private readonly LeftPanelTabItem _audioReactiveTab;
     private readonly LeftPanelTabItem _gameSkeletonTab;
+    private readonly ScreenRecognition.RecognitionPanel _recognition;
+    private readonly LeftPanelTabItem _recognitionTab;
 
     // 插件面板标题栏的展开/收起状态。媒体源、输出目标那些同类属性都会存进配置，
     // 这里原来漏了 —— 所以插件（例如预设脚本）每次启动都是收起状态。
@@ -84,11 +86,14 @@ internal sealed class PluginViewModel : Conductor<PluginContainer>.Collection.On
     public LeftPanelTabItem SelectedTabItem { get; set; }
 
     public PluginViewModel(
+        StyletIoC.IContainer container,
         IPluginManager pluginManager,
         AudioReactiveViewModel audioReactive,
         GameSkeletonViewModel gameSkeleton,
         IEventAggregator eventAggregator)
     {
+        _recognition = new ScreenRecognition.RecognitionPanel(container);
+        _recognitionTab = LeftPanelTabItem.FromBuiltIn("屏幕识别", -100, _recognition.CreateView);
         _audioReactiveTab = LeftPanelTabItem.FromBuiltIn("音频律动", order: 200, () =>
         {
             var view = new AudioReactiveView { DataContext = audioReactive };
@@ -122,11 +127,17 @@ internal sealed class PluginViewModel : Conductor<PluginContainer>.Collection.On
         if (message.Action == SettingsAction.Saving)
         {
             message.Settings["PluginContentVisible"] = ContentVisible;
+            message.Settings["ScreenRecognitionLayers"] = _recognition.Layers;
+            message.Settings["ScreenFollow"] = Newtonsoft.Json.Linq.JObject.FromObject(_recognition.Follow.Settings);
         }
         else if (message.Action == SettingsAction.Loading)
         {
             if (message.Settings.TryGetValue<bool>("PluginContentVisible", out var contentVisible))
                 ContentVisible = contentVisible;
+            if (message.Settings.TryGetValue<int>("ScreenRecognitionLayers", out var layers))
+                _recognition.Layers = layers;
+            if (message.Settings["ScreenFollow"] is Newtonsoft.Json.Linq.JObject follow)
+                _recognition.Follow.Load(follow);
         }
     }
 
@@ -217,8 +228,8 @@ internal sealed class PluginViewModel : Conductor<PluginContainer>.Collection.On
         while (SortedItems.Count > sorted.Count)
             SortedItems.RemoveAt(SortedItems.Count - 1);
 
-        // 同步左侧栏统一标签页集合（外部插件 + 内置「音频律动」「游戏骨架」标签页；「3D 模拟器」已移至最右侧面板）
-        var desiredTabs = new List<LeftPanelTabItem>(sorted.Count + 2);
+        // 同步左侧栏的外部插件与三个内置标签页。
+        var desiredTabs = new List<LeftPanelTabItem>(sorted.Count + 3);
         foreach (var plugin in sorted)
         {
             if (!_pluginTabMap.TryGetValue(plugin, out var wrapper))
@@ -228,6 +239,7 @@ internal sealed class PluginViewModel : Conductor<PluginContainer>.Collection.On
             }
             desiredTabs.Add(wrapper);
         }
+        desiredTabs.Add(_recognitionTab);
         desiredTabs.Add(_audioReactiveTab);
         desiredTabs.Add(_gameSkeletonTab);
         desiredTabs.Sort((a, b) =>
