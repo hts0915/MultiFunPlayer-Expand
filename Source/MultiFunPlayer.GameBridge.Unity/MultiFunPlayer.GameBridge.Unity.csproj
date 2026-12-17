@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <AssemblyName>MultiFunPlayer.GameBridge.Unity</AssemblyName>
+    <RootNamespace>MultiFunPlayer.GameBridge.Unity</RootNamespace>
+    <LangVersion>12.0</LangVersion>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\MultiFunPlayer.GameBridge.UnityStubs\MultiFunPlayer.GameBridge.UnityStubs.csproj">
+      <Private>false</Private>
+      <ReferenceOutputAssembly>true</ReferenceOutputAssembly>
+    </ProjectReference>
+  </ItemGroup>
+
+  <Target Name="CopyBridgeToPayloads" AfterTargets="Build">
+    <PropertyGroup>
+      <PayloadX64PluginDir>$(MSBuildThisFileDirectory)..\MultiFunPlayer\Assets\GameBridge\payload-x64\BepInEx\plugins</PayloadX64PluginDir>
+      <PayloadX86PluginDir>$(MSBuildThisFileDirectory)..\MultiFunPlayer\Assets\GameBridge\payload-x86\BepInEx\plugins</PayloadX86PluginDir>
+    </PropertyGroup>
+    <MakeDir Directories="$(PayloadX64PluginDir);$(PayloadX86PluginDir)" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(PayloadX64PluginDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(PayloadX86PluginDir)" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

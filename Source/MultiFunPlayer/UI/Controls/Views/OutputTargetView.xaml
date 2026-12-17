@@ -1,0 +1,578 @@
+<UserControl x:Class="MultiFunPlayer.UI.Controls.Views.OutputTargetView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:MultiFunPlayer.UI.Controls"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:material="http://materialdesigninxaml.net/winfx/xaml/themes"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:metro="http://metro.mahapps.com/winfx/xaml/controls"
+             xmlns:s="https://github.com/canton7/Stylet"
+             xmlns:ui="clr-namespace:MultiFunPlayer.UI"
+             d:DesignHeight="450"
+             d:DesignWidth="800"
+             x:ClassModifier="internal"
+             mc:Ignorable="d">
+    <UserControl.Resources>
+        <ui:BindingProxy x:Key="ViewModelProxy" DataContext="{Binding}"/>
+    </UserControl.Resources>
+    <material:Card material:ShadowAssist.ShadowDepth="Depth1">
+        <StackPanel>
+            <controls:NonReloadingTabControl ItemsSource="{Binding Items}" SelectedItem="{Binding ActiveItem}">
+                <TabControl.ItemTemplate>
+                    <DataTemplate>
+                        <Grid>
+                            <Button s:View.ActionTarget="{Binding DataContext, Source={StaticResource ViewModelProxy}}"
+                                    Style="{StaticResource MaterialDesignFlatButton}"
+                                    Width="12"
+                                    Height="12"
+                                    Margin="0 -3 0 3"
+                                    Padding="0"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Top"
+                                    material:RippleAssist.Feedback="{DynamicResource MaterialDesignBody}"
+                                    Command="{s:Action RemoveItem}"
+                                    CommandParameter="{Binding}"
+                                    Foreground="{DynamicResource MaterialDesignBody}"
+                                    Visibility="{Binding IsSelected, Converter={StaticResource BooleanToVisibilityConverter}, RelativeSource={RelativeSource AncestorType={x:Type TabItem}}}">
+                                <material:PackIcon Width="12"
+                                                   Height="12"
+                                                   Kind="Close"/>
+                            </Button>
+
+                            <TextBlock Margin="3 -3 0 0"
+                                       Padding="0"
+                                       HorizontalAlignment="Left"
+                                       VerticalAlignment="Top"
+                                       FontFamily="Consolas"
+                                       FontSize="10"
+                                       Foreground="{DynamicResource IdealForegroundDisabledBrush}"
+                                       Text="{Binding InstanceIndex}"
+                                       Visibility="{Binding IsSelected, Converter={StaticResource BooleanToVisibilityConverter}, RelativeSource={RelativeSource AncestorType={x:Type TabItem}}}"/>
+
+                            <StackPanel Width="80"
+                                        Margin="10 0 10 0"
+                                        Orientation="Vertical">
+                                <TextBlock HorizontalAlignment="Center" Text="{Binding Name}"/>
+                                <TextBlock Style="{StaticResource ConnectionStatusTextBlock}"
+                                           HorizontalAlignment="Center"
+                                           FontSize="10"
+                                           FontWeight="Light"
+                                           Text="{Binding Status}"/>
+                            </StackPanel>
+                        </Grid>
+                    </DataTemplate>
+                </TabControl.ItemTemplate>
+                <TabControl.ContentTemplate>
+                    <DataTemplate>
+                        <ContentControl s:View.Model="{Binding}"/>
+                    </DataTemplate>
+                </TabControl.ContentTemplate>
+                <controls:NonReloadingTabControl.AdditionalPanelContent>
+                    <DataTemplate>
+                        <DockPanel>
+                            <material:PopupBox Style="{StaticResource MaterialDesignToolBarPopupBox}"
+                                               PlacementMode="RightAndAlignMiddles"
+                                               PopupHorizontalOffset="-5"
+                                               ToolTip="添加输出">
+                                <material:PopupBox.ToggleContent>
+                                    <material:PackIcon Width="22"
+                                                       Height="22"
+                                                       Kind="Plus"/>
+                                </material:PopupBox.ToggleContent>
+
+                                <Grid Margin="10 0 10 5">
+                                    <ItemsControl ItemsSource="{Binding DataContext.AvailableOutputTargetTypes, Source={StaticResource ViewModelProxy}}">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <StackPanel/>
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Button s:View.ActionTarget="{Binding DataContext, Source={StaticResource ViewModelProxy}}"
+                                                        Style="{StaticResource MaterialDesignPaperButton}"
+                                                        Margin="0 5 0 0"
+                                                        Padding="0"
+                                                        VerticalContentAlignment="Center"
+                                                        material:ShadowAssist.ShadowDepth="Depth0"
+                                                        Command="{s:Action AddItem}"
+                                                        CommandParameter="{Binding}"
+                                                        ToolTip="新增">
+                                                    <TextBlock Margin="10 0 10 0"
+                                                               FontSize="12"
+                                                               Text="{Binding Converter={StaticResource DisplayNameConverter}}"/>
+                                                </Button>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </Grid>
+                            </material:PopupBox>
+
+                            <Button Style="{StaticResource MaterialDesignToolBarButton}"
+                                    Padding="8"
+                                    Command="{x:Static material:DialogHost.OpenDialogCommand}"
+                                    ToolTip="常用设置">
+                                <Button.CommandParameter>
+                                    <Grid Width="200"
+                                          MaxHeight="400"
+                                          Margin="20">
+                                        <TextBlock Margin="0 -12 -15 0"
+                                                   HorizontalAlignment="Left"
+                                                   VerticalAlignment="Top"
+                                                   FontSize="14"
+                                                   FontWeight="Bold"
+                                                   Text="输出目标设置"
+                                                   Typography.Capitals="AllSmallCaps"/>
+
+                                        <Button Style="{StaticResource MaterialDesignFlatButton}"
+                                                Width="24"
+                                                Height="24"
+                                                Margin="0 -15 -15 0"
+                                                Padding="0"
+                                                HorizontalAlignment="Right"
+                                                VerticalAlignment="Top"
+                                                material:RippleAssist.Feedback="{DynamicResource MaterialDesignBody}"
+                                                Command="{x:Static material:DialogHost.CloseDialogCommand}"
+                                                Foreground="{DynamicResource MaterialDesignBody}">
+                                            <material:PackIcon Width="20"
+                                                               Height="20"
+                                                               Kind="Close"/>
+                                        </Button>
+                                        <DockPanel Margin="0 20 0 0" LastChildFill="True">
+                                            <DockPanel DockPanel.Dock="Top">
+                                                <TextBlock DockPanel.Dock="Left"
+                                                           Margin="0 0 10 0"
+                                                           VerticalAlignment="Center"
+                                                           Text="扫描延迟： "/>
+                                                <material:ColorZone DockPanel.Dock="Right"
+                                                                    Width="14"
+                                                                    Height="14"
+                                                                    VerticalAlignment="Center"
+                                                                    Background="{DynamicResource PrimaryHueLightBrush}"
+                                                                    CornerRadius="7"
+                                                                    Mode="Custom">
+                                                    <material:ColorZone.ToolTip>
+                                                        <TextBlock>
+                                                            应用启动后的初始扫描延迟。<LineBreak/>
+                                                            需要重启应用。</TextBlock>
+                                                    </material:ColorZone.ToolTip>
+                                                    <material:PackIcon Width="10"
+                                                                       Height="10"
+                                                                       HorizontalAlignment="Center"
+                                                                       VerticalAlignment="Center"
+                                                                       Foreground="Black"
+                                                                       Kind="QuestionMark"/>
+                                                </material:ColorZone>
+
+                                                <metro:NumericUpDown DockPanel.Dock="Left"
+                                                                     Margin="0 0 10 0"
+                                                                     Interval="100"
+                                                                     Minimum="0"
+                                                                     StringFormat="{}{0}ms"
+                                                                     Value="{Binding DataContext.ScanDelay, Source={StaticResource ViewModelProxy}}"/>
+                                            </DockPanel>
+
+                                            <DockPanel DockPanel.Dock="Top">
+                                                <TextBlock DockPanel.Dock="Left"
+                                                           Margin="0 0 10 0"
+                                                           VerticalAlignment="Center"
+                                                           Text="扫描间隔： "/>
+                                                <metro:NumericUpDown DockPanel.Dock="Left"
+                                                                     Interval="100"
+                                                                     Minimum="0"
+                                                                     StringFormat="{}{0}ms"
+                                                                     Value="{Binding DataContext.ScanInterval, Source={StaticResource ViewModelProxy}}"/>
+                                            </DockPanel>
+                                        </DockPanel>
+                                    </Grid>
+                                </Button.CommandParameter>
+                                <material:PackIcon Width="19"
+                                                   Height="19"
+                                                   Kind="Settings"/>
+                            </Button>
+                        </DockPanel>
+                    </DataTemplate>
+                </controls:NonReloadingTabControl.AdditionalPanelContent>
+            </controls:NonReloadingTabControl>
+
+            <!-- Buttplug 服务器：让游戏 / Virt-A-Mate 这类支持 Buttplug 的外部软件驱动设备。
+                 开关、状态与可展开详细设置全部收在这里，无需再去「设置」弹窗里找 -->
+            <Border Margin="10 0 10 8"
+                    Background="{DynamicResource MaterialDesignToolBarBackground}"
+                    CornerRadius="4"
+                    ClipToBounds="True">
+                <Expander Style="{StaticResource MaterialDesignToolBarExpander}"
+                          Background="Transparent"
+                          IsExpanded="False">
+                    <Expander.Header>
+                        <DockPanel Margin="10 2 0 2" LastChildFill="True">
+                            <CheckBox DockPanel.Dock="Left"
+                                      VerticalAlignment="Center"
+                                      Content="Buttplug 服务器"
+                                      IsChecked="{Binding ButtplugServer.Enabled}"
+                                      ToolTip="让支持 Buttplug 的外部软件（游戏、Virt-A-Mate 等）连接 ws://127.0.0.1:12345 来驱动设备；点击右侧箭头展开详细设置。"/>
+                            <Button DockPanel.Dock="Right"
+                                    MinWidth="46"
+                                    Margin="4 0 0 0"
+                                    Padding="6 2"
+                                    VerticalAlignment="Center"
+                                    Style="{StaticResource MaterialDesignFlatButton}"
+                                    Click="{s:Action OnRestartButtplugServer}"
+                                    Content="重启"
+                                    ToolTip="改了端口 / 暴露的轴之后点这里让服务器重新读设置"/>
+                            <TextBlock Margin="8 0 0 0"
+                                       VerticalAlignment="Center"
+                                       FontSize="12"
+                                       Opacity="0.75"
+                                       Text="{Binding ButtplugServer.StatusText, Mode=OneWay}"
+                                       TextTrimming="CharacterEllipsis"
+                                       ToolTip="{Binding ButtplugServer.ActuatorSummary, Mode=OneWay}"/>
+                        </DockPanel>
+                    </Expander.Header>
+
+                    <ContentControl s:View.Model="{Binding ButtplugServer}"/>
+                </Expander>
+            </Border>
+
+            <!-- TCode UDP 接收服务：直接接收 CubiLink / OFS / VAM 等外部多轴 UDP TCode（默认 127.0.0.1:7777） -->
+            <Border Margin="10 0 10 8"
+                    Background="{DynamicResource MaterialDesignToolBarBackground}"
+                    BorderThickness="1.5"
+                    CornerRadius="4"
+                    ClipToBounds="True">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="BorderBrush" Value="Transparent"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding TCodeUdpServer.IsActiveReceiving}" Value="True">
+                                <Setter Property="BorderBrush" Value="#43A047"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <Expander Style="{StaticResource MaterialDesignToolBarExpander}"
+                          Background="Transparent"
+                          IsExpanded="False">
+                    <Expander.Header>
+                        <DockPanel Margin="10 2 0 2" LastChildFill="True">
+                            <CheckBox DockPanel.Dock="Left"
+                                      VerticalAlignment="Center"
+                                      Content="TCode UDP 接收"
+                                      IsChecked="{Binding TCodeUdpServer.Enabled}"
+                                      ToolTip="监听本地 UDP 多轴 TCode（默认 udp://127.0.0.1:7777，完美对接 CubiLink 的 UDP 模式实现完整 6 轴）；点击右侧箭头展开详细设置。"/>
+                            <Button DockPanel.Dock="Right"
+                                    MinWidth="46"
+                                    Margin="2 0 0 0"
+                                    Padding="6 2"
+                                    VerticalAlignment="Center"
+                                    Style="{StaticResource MaterialDesignFlatButton}"
+                                    Click="{s:Action OnRestartTCodeUdpServer}"
+                                    Content="重启"
+                                    ToolTip="修改监听端口后点这里重启 TCode UDP 服务"/>
+                            <Button DockPanel.Dock="Right"
+                                    MinWidth="42"
+                                    Margin="2 0 0 0"
+                                    Padding="4 2"
+                                    VerticalAlignment="Center"
+                                    Style="{StaticResource MaterialDesignFlatButton}"
+                                    Click="{s:Action OnReleaseTCodeUdpControl}"
+                                    Content="释放"
+                                    Visibility="{Binding TCodeUdpServer.HasTakenOverAxes, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                    ToolTip="立即释放 TCode UDP 对各轴的接管"/>
+                            <TextBlock Margin="8 0 0 0"
+                                       VerticalAlignment="Center"
+                                       FontSize="12"
+                                       Opacity="0.78"
+                                       Text="{Binding TCodeUdpServer.StatusText, Mode=OneWay}"
+                                       TextTrimming="CharacterEllipsis"
+                                       ToolTip="{Binding TCodeUdpServer.LastCommand, Mode=OneWay}"/>
+                        </DockPanel>
+                    </Expander.Header>
+
+                    <ContentControl s:View.Model="{Binding TCodeUdpServer}"/>
+                </Expander>
+            </Border>
+
+            <!-- AI 控制服务：提供本地 HTTP/WebSocket API 与 MCP 服务，点右侧箭头展开详细配置；AI 操作时边框、按钮与进度条同步变化 -->
+            <Border Margin="10 0 10 10"
+                    Background="{DynamicResource MaterialDesignToolBarBackground}"
+                    BorderThickness="1.5"
+                    CornerRadius="4"
+                    ClipToBounds="True">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="BorderBrush" Value="Transparent"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding AiControl.IsMotionActive}" Value="True">
+                                <Setter Property="BorderBrush" Value="#43A047"/>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding AiControl.IsMotionPaused}" Value="True">
+                                <Setter Property="BorderBrush" Value="#FB8C00"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <StackPanel>
+                    <Expander Style="{StaticResource MaterialDesignToolBarExpander}"
+                              Background="Transparent"
+                              IsExpanded="False">
+                        <Expander.Header>
+                            <DockPanel Margin="10 2 0 2" LastChildFill="True">
+                                <CheckBox DockPanel.Dock="Left"
+                                          VerticalAlignment="Center"
+                                          Content="AI 控制服务"
+                                          IsChecked="{Binding AiControl.Enabled}"
+                                          ToolTip="启动本地 HTTP/WebSocket API 与 MCP 服务（默认 http://127.0.0.1:12346/mcp）；点击右侧箭头展开详细设置与一键复制 MCP 配置。"/>
+
+                                <Button DockPanel.Dock="Right"
+                                        MinWidth="46"
+                                        Margin="2 0 0 0"
+                                        Padding="6 2"
+                                        VerticalAlignment="Center"
+                                        Style="{StaticResource MaterialDesignFlatButton}"
+                                        Click="{s:Action OnRestartAiControlServer}"
+                                        Content="重启"
+                                        ToolTip="修改端口后点这里重启 AI 控制服务"/>
+
+                                <!-- 停止 AI 按钮：运行中亮红 -->
+                                <Button DockPanel.Dock="Right"
+                                        Width="28"
+                                        Height="28"
+                                        Margin="2 0 0 0"
+                                        Padding="0"
+                                        VerticalAlignment="Center"
+                                        Style="{StaticResource MaterialDesignFlatButton}"
+                                        Click="{s:Action OnStopAiControlMotion}"
+                                        IsEnabled="{Binding AiControl.IsMotionActive}"
+                                        ToolTip="停止 AI 控制并交还控制权（快捷键 AiControl::Stop）">
+                                    <material:PackIcon Width="18" Height="18" Kind="Stop">
+                                        <material:PackIcon.Style>
+                                            <Style TargetType="material:PackIcon">
+                                                <Setter Property="Foreground" Value="{DynamicResource MaterialDesignBody}"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding AiControl.IsMotionActive}" Value="True">
+                                                        <Setter Property="Foreground" Value="#E53935"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </material:PackIcon.Style>
+                                    </material:PackIcon>
+                                </Button>
+
+                                <!-- 下一阶段按钮：多阶段编排时亮起 -->
+                                <Button DockPanel.Dock="Right"
+                                        Width="28"
+                                        Height="28"
+                                        Margin="2 0 0 0"
+                                        Padding="0"
+                                        VerticalAlignment="Center"
+                                        Style="{StaticResource MaterialDesignFlatButton}"
+                                        Click="{s:Action OnSkipAiControlStage}"
+                                        IsEnabled="{Binding AiControl.HasMultipleStages}"
+                                        Visibility="{Binding AiControl.HasMultipleStages, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                        ToolTip="跳到 AI 编排的下一阶段">
+                                    <material:PackIcon Width="18"
+                                                       Height="18"
+                                                       Foreground="{DynamicResource PrimaryHueMidBrush}"
+                                                       Kind="SkipNext"/>
+                                </Button>
+
+                                <!-- 暂停 / 恢复切换按钮：AI 运行时显示橙色暂停图标，暂停时自动切换为绿色播放图标 -->
+                                <Button DockPanel.Dock="Right"
+                                        Width="28"
+                                        Height="28"
+                                        Margin="4 0 0 0"
+                                        Padding="0"
+                                        VerticalAlignment="Center"
+                                        Click="{s:Action OnTogglePauseAiControlMotion}"
+                                        IsEnabled="{Binding AiControl.IsMotionActive}">
+                                    <Button.Style>
+                                        <Style BasedOn="{StaticResource MaterialDesignFlatButton}" TargetType="Button">
+                                            <Setter Property="ToolTip" Value="暂停 AI 动作"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding AiControl.IsMotionPaused}" Value="True">
+                                                    <Setter Property="ToolTip" Value="恢复 AI 动作"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                    <material:PackIcon Width="18" Height="18">
+                                        <material:PackIcon.Style>
+                                            <Style TargetType="material:PackIcon">
+                                                <Setter Property="Kind" Value="Pause"/>
+                                                <Setter Property="Foreground" Value="{DynamicResource MaterialDesignBody}"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding AiControl.IsMotionActive}" Value="True">
+                                                        <Setter Property="Foreground" Value="#FB8C00"/>
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding AiControl.IsMotionPaused}" Value="True">
+                                                        <Setter Property="Kind" Value="Play"/>
+                                                        <Setter Property="Foreground" Value="#43A047"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </material:PackIcon.Style>
+                                    </material:PackIcon>
+                                </Button>
+
+                                <!-- 状态指示圆点 + 简报文字 -->
+                                <StackPanel Margin="8 0 0 0" VerticalAlignment="Center" Orientation="Horizontal">
+                                    <Ellipse Width="8"
+                                             Height="8"
+                                             Margin="0 0 6 0"
+                                             VerticalAlignment="Center">
+                                        <Ellipse.Style>
+                                            <Style TargetType="Ellipse">
+                                                <Setter Property="Fill" Value="#9E9E9E"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding AiControl.IsMotionActive}" Value="True">
+                                                        <Setter Property="Fill" Value="#43A047"/>
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding AiControl.IsMotionPaused}" Value="True">
+                                                        <Setter Property="Fill" Value="#FB8C00"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Ellipse.Style>
+                                    </Ellipse>
+                                    <TextBlock VerticalAlignment="Center"
+                                               FontSize="12"
+                                               Opacity="0.85"
+                                               Text="{Binding AiControl.CompactStatusText, Mode=OneWay}"
+                                               TextTrimming="CharacterEllipsis"
+                                               ToolTip="{Binding AiControl.LastCommand, Mode=OneWay}"/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Expander.Header>
+
+                        <ContentControl s:View.Model="{Binding AiControl}"/>
+                    </Expander>
+
+                    <!-- AI 运行中自动显示的实时遥测行（即使折叠设置也始终可见） -->
+                    <StackPanel Margin="10 0 10 8"
+                                Visibility="{Binding AiControl.IsMotionActive, Converter={StaticResource BooleanToVisibilityConverter}}">
+                        <DockPanel LastChildFill="True">
+                            <Border DockPanel.Dock="Left"
+                                    Padding="6 1 6 1"
+                                    Margin="0 0 8 0"
+                                    Background="{DynamicResource PrimaryHueMidBrush}"
+                                    CornerRadius="3">
+                                <TextBlock FontSize="11"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource PrimaryHueMidForegroundBrush}"
+                                           Text="{Binding AiControl.ModeDisplayName, Mode=OneWay}"/>
+                            </Border>
+
+                            <StackPanel DockPanel.Dock="Right"
+                                        Orientation="Horizontal"
+                                        Visibility="{Binding AiControl.HasWaveMetrics, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                <TextBlock Margin="8 0 0 0"
+                                           VerticalAlignment="Center"
+                                           FontSize="11"
+                                           FontWeight="SemiBold"
+                                           Text="{Binding AiControl.BpmDisplay, Mode=OneWay}"/>
+                                <TextBlock Margin="8 0 4 0"
+                                           VerticalAlignment="Center"
+                                           FontSize="11"
+                                           Opacity="0.75"
+                                           Text="强度"/>
+                                <ProgressBar Width="56"
+                                             Height="6"
+                                             VerticalAlignment="Center"
+                                             Maximum="100"
+                                             Minimum="0"
+                                             Value="{Binding AiControl.IntensityPercent, Mode=OneWay}"/>
+                                <TextBlock Margin="4 0 0 0"
+                                           VerticalAlignment="Center"
+                                           FontSize="11"
+                                           Text="{Binding AiControl.IntensityDisplay, Mode=OneWay}"/>
+                            </StackPanel>
+
+                            <TextBlock VerticalAlignment="Center"
+                                       FontSize="11"
+                                       Opacity="0.85"
+                                       TextTrimming="CharacterEllipsis"
+                                       Text="{Binding AiControl.StageProgressText, Mode=OneWay}"/>
+                        </DockPanel>
+
+                        <ProgressBar Margin="0 5 0 0"
+                                     Height="4"
+                                     Maximum="100"
+                                     Minimum="0"
+                                     Value="{Binding AiControl.StageProgressPercent, Mode=OneWay}"
+                                     Visibility="{Binding AiControl.HasStageDuration, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- 3D 模拟器：搬到最右侧界面，默认展开可随时查看，连接/断开虚拟设备时自动弹开和关闭独立置顶窗口 -->
+            <Border Margin="10 0 10 10"
+                    Background="{DynamicResource MaterialDesignToolBarBackground}"
+                    BorderThickness="1.5"
+                    CornerRadius="4"
+                    ClipToBounds="True">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="BorderBrush" Value="Transparent"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding OsrSimulator.IsVirtualDeviceConnected}" Value="True">
+                                <Setter Property="BorderBrush" Value="#43A047"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <Expander Style="{StaticResource MaterialDesignToolBarExpander}"
+                          Background="Transparent"
+                          IsExpanded="False">
+                    <Expander.Header>
+                        <DockPanel Margin="10 2 0 2" LastChildFill="True">
+                            <StackPanel DockPanel.Dock="Left"
+                                        VerticalAlignment="Center"
+                                        Orientation="Horizontal">
+                                <material:PackIcon Width="16"
+                                                   Height="16"
+                                                   Margin="0 0 6 0"
+                                                   VerticalAlignment="Center"
+                                                   Kind="CubeOutline"/>
+                                <TextBlock VerticalAlignment="Center"
+                                           FontWeight="SemiBold"
+                                           Text="3D 模拟器"/>
+                            </StackPanel>
+
+                            <Button DockPanel.Dock="Right"
+                                    MinWidth="52"
+                                    Margin="4 0 0 0"
+                                    Padding="8 2"
+                                    VerticalAlignment="Center"
+                                    Style="{StaticResource MaterialDesignFlatButton}"
+                                    Click="{s:Action OnToggleOsrSimulatorVirtualDevice}"
+                                    Content="{Binding OsrSimulator.VirtualToggleButtonText, Mode=OneWay}"
+                                    ToolTip="连接虚拟设备时自动弹出独立 3D 模拟器窗口，断开时自动关闭"/>
+
+                            <Border DockPanel.Dock="Right"
+                                    Margin="6 0 0 0"
+                                    Padding="6 1"
+                                    VerticalAlignment="Center"
+                                    Background="{Binding OsrSimulator.StatusBadgeBrush, Mode=OneWay}"
+                                    CornerRadius="8">
+                                <TextBlock FontSize="10"
+                                           FontWeight="SemiBold"
+                                           Foreground="White"
+                                           Text="{Binding OsrSimulator.StatusBadgeText, Mode=OneWay}"/>
+                            </Border>
+
+                            <TextBlock Margin="8 0 0 0"
+                                       VerticalAlignment="Center"
+                                       FontSize="11"
+                                       Opacity="0.65"
+                                       Text="{Binding OsrSimulator.RateText, Mode=OneWay}"
+                                       TextTrimming="CharacterEllipsis"/>
+                        </DockPanel>
+                    </Expander.Header>
+
+                    <ContentControl s:View.Model="{Binding OsrSimulator}"/>
+                </Expander>
+            </Border>
+        </StackPanel>
+    </material:Card>
+</UserControl>

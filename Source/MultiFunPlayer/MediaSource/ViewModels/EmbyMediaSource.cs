@@ -1,0 +1,383 @@
+using MultiFunPlayer.Common;
+using MultiFunPlayer.Property;
+using MultiFunPlayer.Shortcut;
+using MultiFunPlayer.UI;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using NLog;
+using Stylet;
+using System.ComponentModel;
+using System.Net.Http;
+
+namespace MultiFunPlayer.MediaSource.ViewModels;
+
+[DisplayName("Emby")]
+internal sealed class EmbyMediaSource(IShortcutManager shortcutManager, IPropertyManager propertyManager, IEventAggregator eventAggregator)
+    : AbstractMediaSource(shortcutManager, propertyManager, eventAggregator)
+{
+    private CancellationTokenSource _refreshCancellationSource = new();
+    private EmbySession _currentSession;
+
+    public override ConnectionStatus Status { get; protected set; }
+    public bool IsConnected => Status == ConnectionStatus.Connected;
+    public bool IsDisconnected => Status == ConnectionStatus.Disconnected;
+    public bool IsConnectBusy => Status is ConnectionStatus.Connecting or ConnectionStatus.Disconnecting;
+    public bool CanToggleConnect => !IsConnectBusy;
+
+    public Uri ServerBaseUri { get; set; } = new Uri("http://127.0.0.1:8096");
+    public string ApiKey { get; set; }
+    public EmbyDevice SelectedDevice { get; set; } = null;
+    public string SelectedDeviceId { get; set; }
+    public ObservableConcurrentCollection<EmbyDevice> Devices { get; set; } = [];
+
+    public bool CanChangeDevice => IsDisconnected && !IsRefreshBusy && !string.IsNullOrEmpty(ApiKey) && Devices.Count != 0;
+    public void OnSelectedDeviceChanged()
+    {
+        SelectedDeviceId = SelectedDevice?.Id;
+        if (SelectedDeviceId == null)
+            return;
+
+        Logger.Debug("Selected {0}", SelectedDevice);
+    }
+
+    protected override void OnInitialActivate()
+    {
+        base.OnInitialActivate();
+        if (Status == ConnectionStatus.Disconnected)
+            _ = RefreshDevices();
+    }
+
+    protected override async ValueTask<bool> OnConnectingAsync(ConnectionType connectionType)
+    {
+        if (connectionType != ConnectionType.AutoConnect)
+            Logger.Info("Connecting to {0} at \"{1}\" [Type: {2}]", Name, ServerBaseUri, connectionType);
+
+        if (ServerBaseUri == null)
+            throw new MediaSourceException("端点地址不能为空");
+        if (string.IsNullOrEmpty(ApiKey))
+            throw new MediaSourceException("API 密钥不能为空");
+
+        if (SelectedDeviceId == null)
+            return false;
+        if (SelectedDevice == null)
+            await RefreshDevices();
+
+        return SelectedDevice != null;
+    }
+
+    protected override async Task RunAsync(ConnectionType connectionType, CancellationToken token)
+    {
+        using var client = NetUtils.CreateHttpClient();
+
+        try
+        {
+            if (connectionType == ConnectionType.AutoConnect)
+                client.Timeout = TimeSpan.FromMilliseconds(500);
+
+            var uri = new Uri(ServerBaseUri, "/System/Ping");
+            var response = await client.GetAsync(uri, token);
+            response.EnsureSuccessStatusCode();
+
+            Status = ConnectionStatus.Connected;
+        }
+        catch (Exception e) when (connectionType != ConnectionType.AutoConnect)
+        {
+            Logger.Error(e, "Error when connecting to {0} at \"{1}\"", Name, ServerBaseUri);
+            _ = DialogHelper.ShowErrorAsync(e, $"连接 {Name} 时出错", "RootDialog");
+            return;
+        }
+        catch
+        {
+            return;
+        }
+
+        try
+        {
+            using var cancellationSource = CancellationTokenSource.CreateLinkedTokenSource(token);
+            var task = await Task.WhenAny(ReadAsync(client, cancellationSource.Token), WriteAsync(client, cancellationSource.Token));
+            cancellationSource.Cancel();
+
+            task.ThrowIfFaulted();
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception e)
+        {
+            Logger.Error(e, $"{Name} failed with exception");
+            _ = DialogHelper.ShowErrorAsync(e, $"{Name} 发生异常", "RootDialog");
+        }
+
+        if (IsDisposing)
+            return;
+
+        PublishMessage(new MediaResetMessage());
+    }
+
+    private async Task ReadAsync(HttpClient client, CancellationToken token)
+    {
+        try
+        {
+            var lastState = default(PlayState);
+            var lastItem = default(PlayItem);
+            using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(500));
+            while (await timer.WaitForNextTickAsync(token) && !token.IsCancellationRequested)
+            {
+                if (SelectedDeviceId == null)
+                    continue;
+
+                var sessionsUri = new Uri(ServerBaseUri, $"/Sessions?api_key={ApiKey}&DeviceId={SelectedDeviceId}");
+                var response = await client.GetAsync(sessionsUri, token);
+                response.EnsureSuccessStatusCode();
+
+                var message = await response.Content.ReadAsStringAsync(token);
+                Logger.Trace("Received \"{0}\" from \"{1}\"", message, Name);
+
+                try
+                {
+                    var o = JArray.Parse(message).Children<JObject>().FirstOrDefault();
+                    _currentSession = o?.ToObject<EmbySession>();
+                }
+                catch (JsonException)
+                {
+                    continue;
+                }
+
+                var state = _currentSession?.State;
+                var item = _currentSession?.Item;
+
+                if (item != null && item.Path == null)
+                    item = null;
+                if (item == null && lastItem != null)
+                    PublishMessage(new MediaResetMessage());
+
+                if (item?.Path != null)
+                {
+                    if (lastItem?.Path == null || !string.Equals(lastItem.Path, item.Path, StringComparison.Ordinal))
+                    {
+                        PublishMessage(new MediaPathChangedMessage(item.Path));
+                        PublishMessage(new MediaDurationChangedMessage(TimeSpan.FromMilliseconds(item.RunTimeTicks / 10000.0)));
+                        PublishMessage(new MediaPositionChangedMessage(TimeSpan.FromMilliseconds(state.PositionTicks / 10000.0), ForceSeek: true));
+                        PublishMessage(new MediaSpeedChangedMessage(state.PlaybackRate));
+                        PublishMessage(new MediaPlayingChangedMessage(!state.IsPaused));
+                    }
+                    else
+                    {
+                        if (lastItem == null || lastItem.RunTimeTicks != item.RunTimeTicks)
+                            PublishMessage(new MediaDurationChangedMessage(TimeSpan.FromMilliseconds(item.RunTimeTicks / 10000.0)));
+                        if (lastState == null || lastState.IsPaused != state.IsPaused)
+                            PublishMessage(new MediaPlayingChangedMessage(!state.IsPaused));
+                        if (lastState == null || lastState.PositionTicks != state.PositionTicks)
+                            PublishMessage(new MediaPositionChangedMessage(TimeSpan.FromMilliseconds(state.PositionTicks / 10000.0)));
+                        if (lastState == null || double.Abs(lastState.PlaybackRate - state.PlaybackRate) > 0.00001)
+                            PublishMessage(new MediaSpeedChangedMessage(state.PlaybackRate));
+                    }
+                }
+
+                lastState = state;
+                lastItem = item;
+            }
+        }
+        catch (OperationCanceledException e) when (e.InnerException is TimeoutException t) { t.Throw(); }
+        catch (OperationCanceledException) { }
+    }
+
+    private async Task WriteAsync(HttpClient client, CancellationToken token)
+    {
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                await WaitForMessageAsync(token);
+                var message = await ReadMessageAsync(token);
+
+                if (_currentSession == null)
+                    continue;
+
+                var baseUri = new Uri(ServerBaseUri, $"/Sessions/{_currentSession.Id}/Playing/");
+                var uri = message switch
+                {
+                    MediaPlayPauseMessage playPauseMessage => new Uri(baseUri, $"{(playPauseMessage.ShouldBePlaying ? "Unpause" : "Pause")}?api_key={ApiKey}"),
+                    MediaSeekMessage seekMessage => new Uri(baseUri, $"Seek?api_key={ApiKey}&SeekPositionTicks={(long)(seekMessage.Position.TotalMilliseconds * 10000)}"),
+                    _ => null
+                };
+
+                if (uri == null)
+                    continue;
+
+                Logger.Info("Sending \"{0}\" to \"{1}\"", uri, Name);
+                _ = await client.PostAsync(uri, null, token);
+            }
+        }
+        catch (OperationCanceledException e) when (e.InnerException is TimeoutException t) { t.Throw(); }
+        catch (OperationCanceledException) { }
+    }
+
+    public bool CanRefreshDevices => !IsRefreshBusy && IsDisconnected && ServerBaseUri != null && !string.IsNullOrEmpty(ApiKey);
+    public bool IsRefreshBusy { get; set; }
+
+    private bool _isRefreshingFlag;
+    public async Task RefreshDevices()
+    {
+        if (ServerBaseUri == null)
+            return;
+        if (string.IsNullOrEmpty(ApiKey))
+            return;
+
+        if (Interlocked.CompareExchange(ref _isRefreshingFlag, true, false))
+            return;
+
+        try
+        {
+            var token = _refreshCancellationSource.Token;
+            token.ThrowIfCancellationRequested();
+
+            IsRefreshBusy = true;
+            await DoRefreshDevices(token);
+        }
+        catch (Exception e)
+        {
+            Logger.Warn(e, $"{Name} device refresh failed with exception");
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _isRefreshingFlag, false);
+            IsRefreshBusy = false;
+        }
+
+        async Task DoRefreshDevices(CancellationToken token)
+        {
+            await Task.Delay(250, token);
+            Logger.Debug("Refreshing devices");
+
+            using var client = NetUtils.CreateHttpClient();
+
+            var uri = new Uri(ServerBaseUri, $"/Devices?api_key={ApiKey}");
+            var response = await client.GetAsync(uri, token);
+            response.EnsureSuccessStatusCode();
+
+            var content = await response.Content.ReadAsStringAsync(token);
+            Logger.Trace("Received \"{0}\" from \"{1}\"", content, Name);
+
+            var o = JObject.Parse(content);
+            foreach (var device in o["Items"].OfType<JObject>())
+            {
+                if (!device.TryGetValue<string>("Id", out var id) || string.IsNullOrWhiteSpace(id))
+                    continue;
+
+                try
+                {
+                    uri = new Uri(ServerBaseUri, $"/Devices/Options?api_key={ApiKey}&Id={id}");
+                    response = await client.GetAsync(uri, token);
+                    response.EnsureSuccessStatusCode();
+
+                    content = await response.Content.ReadAsStringAsync(token);
+                    Logger.Trace("Received \"{0}\" from \"{1}\"", content, Name);
+
+                    var options = JObject.Parse(content);
+                    if (options.TryGetValue<string>("CustomName", out var customName) && !string.IsNullOrWhiteSpace(customName))
+                        device["Name"] = customName;
+                }
+                catch (Exception e)
+                {
+                    Logger.Warn(e, $"Failed to read custom name for device \"{id}\"");
+                }
+            }
+
+            var currentDevices = o["Items"].ToObject<List<EmbyDevice>>();
+            var lastSelectedMachineIdentifier = SelectedDeviceId;
+            Devices.RemoveRange(Devices.Except(currentDevices).ToList());
+            Devices.AddRange(currentDevices.Except(Devices).ToList());
+
+            SelectDeviceById(lastSelectedMachineIdentifier);
+
+            await Task.Delay(250, token);
+        }
+    }
+
+    private void SelectDeviceById(string deviceId)
+    {
+        SelectedDevice = Devices.FirstOrDefault(p => string.Equals(p.Id, deviceId, StringComparison.Ordinal));
+        if (SelectedDevice == null)
+            SelectedDeviceId = deviceId;
+    }
+
+    public override void HandleSettings(JObject settings, SettingsAction action)
+    {
+        base.HandleSettings(settings, action);
+
+        if (action == SettingsAction.Saving)
+        {
+            settings[nameof(ServerBaseUri)] = ServerBaseUri?.ToString();
+            settings[nameof(SelectedDevice)] = SelectedDeviceId;
+
+            settings[nameof(ApiKey)] = ProtectedStringUtils.Protect(ApiKey,
+                e => Logger.Warn(e, "Failed to encrypt \"{0}\"", nameof(ApiKey)));
+        }
+        else if (action == SettingsAction.Loading)
+        {
+            if (settings.TryGetValue<string>(nameof(SelectedDevice), out var deviceId))
+                SelectDeviceById(deviceId);
+            if (settings.TryGetValue<Uri>(nameof(ServerBaseUri), out var serverBaseUri))
+                ServerBaseUri = serverBaseUri;
+
+            if (settings.TryGetValue<string>(nameof(ApiKey), out var encryptedApiKey))
+                ApiKey = ProtectedStringUtils.Unprotect(encryptedApiKey,
+                    e => Logger.Warn(e, "Failed to decrypt \"{0}\"", nameof(ApiKey)));
+        }
+    }
+
+    protected override void RegisterActions(IShortcutManager s)
+    {
+        base.RegisterActions(s);
+
+        #region ServerBaseUri
+        s.RegisterAction<string>($"{Name}::ServerBaseUri::Set", s => s.WithLabel("端点地址").WithDescription("协议://IP或主机名:端口"), serverBaseUri =>
+        {
+            if (Uri.TryCreate(serverBaseUri, UriKind.Absolute, out var uri))
+                ServerBaseUri = uri;
+        });
+        #endregion
+
+        #region ApiKey
+        s.RegisterAction<string>($"{Name}::ApiKey::Set", s => s.WithLabel("API 密钥"), apiKey => ApiKey = apiKey);
+        #endregion
+
+        #region SelectedDevice
+        s.RegisterAction<string>($"{Name}::Device::SetByName", s => s.WithLabel("名称"), name => {
+            var devcie = Devices.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.Ordinal));
+            if (devcie == null)
+                return;
+
+            SelectDeviceById(devcie.Id);
+        });
+        #endregion
+
+        #region RefreshDevices
+        s.RegisterAction($"{Name}::RefreshDevices", async () => { if (CanRefreshDevices) await RefreshDevices(); });
+        #endregion
+    }
+
+    protected override void RegisterProperties(IPropertyManager p)
+    {
+        base.RegisterProperties(p);
+        p.RegisterProperty($"{Name}::ServerBaseUri", () => ServerBaseUri);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        _refreshCancellationSource?.Cancel();
+        _refreshCancellationSource?.Dispose();
+        _refreshCancellationSource = null;
+
+        base.Dispose(disposing);
+    }
+
+    internal sealed record EmbyDevice(string Name, [property: JsonProperty("ReportedDeviceId")] string Id, string AppName, string AppVersion)
+    {
+        public bool Equals(EmbyDevice other) => string.Equals(Id, other?.Id, StringComparison.Ordinal);
+        public override int GetHashCode() => Id.GetHashCode();
+    }
+
+    private sealed record EmbySession(string Id, [property: JsonProperty("PlayState")] PlayState State, [property: JsonProperty("NowPlayingItem")] PlayItem Item);
+    private sealed record PlayState(long PositionTicks, bool IsPaused, double PlaybackRate);
+    private sealed record PlayItem(long RunTimeTicks, string Path);
+}

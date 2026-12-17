@@ -1,0 +1,156 @@
+<Window x:Class="MultiFunPlayer.UI.Controls.Views.GameSkeletonDockWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="骨架快捷悬浮窗"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ResizeMode="NoResize"
+        ShowActivated="False"
+        ShowInTaskbar="False"
+        SizeToContent="WidthAndHeight"
+        Topmost="True"
+        WindowStyle="None"
+        x:ClassModifier="internal">
+    <Window.Resources>
+        <Style x:Key="DockPillButton" TargetType="Button">
+            <Setter Property="Height" Value="24"/>
+            <Setter Property="Margin" Value="2 0"/>
+            <Setter Property="Padding" Value="8 0"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="Foreground" Value="#ECEFF1"/>
+            <Setter Property="Background" Value="#263238"/>
+            <Setter Property="BorderBrush" Value="#546E7A"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd"
+                                Padding="{TemplateBinding Padding}"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="11">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#37474F"/>
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#4FC3F7"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#1E88E5"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Border x:Name="RootBorder"
+            Margin="4"
+            Padding="6 5"
+            Background="#E6101620"
+            BorderBrush="#9929B6F6"
+            BorderThickness="1.2"
+            CornerRadius="16">
+        <Border.Effect>
+            <DropShadowEffect BlurRadius="10" Opacity="0.45" ShadowDepth="2" Color="Black"/>
+        </Border.Effect>
+
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <!-- 拖动把手 + 状态指示灯（按住拖动，松手自动贴合最近屏幕边缘） -->
+            <Border x:Name="DragHandle"
+                    Padding="4 3"
+                    Background="Transparent"
+                    Cursor="SizeAll"
+                    MouseLeftButtonDown="OnDragHandleMouseDown"
+                    MouseMove="OnDragHandleMouseMove"
+                    MouseLeftButtonUp="OnDragHandleMouseUp"
+                    ToolTip="按住拖动位置，松手自动贴合屏幕边缘">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Margin="0 0 4 0"
+                               VerticalAlignment="Center"
+                               FontSize="12"
+                               Foreground="#90A4AE"
+                               Text="⋮⋮"/>
+                    <Ellipse x:Name="StatusDot"
+                             Width="8"
+                             Height="8"
+                             VerticalAlignment="Center"
+                             Fill="#29B6F6"/>
+                </StackPanel>
+            </Border>
+
+            <!-- 展开态功能按钮 -->
+            <StackPanel x:Name="ExpandedPanel"
+                        Margin="4 0 0 0"
+                        Orientation="Horizontal"
+                        VerticalAlignment="Center">
+                <TextBlock x:Name="NodeSummaryText"
+                           MaxWidth="104"
+                           Margin="0 0 6 0"
+                           VerticalAlignment="Center"
+                           FontSize="11"
+                           FontWeight="SemiBold"
+                           Foreground="#E1F5FE"
+                           Text="骨架待选"
+                           TextTrimming="CharacterEllipsis"/>
+
+                <Button x:Name="AutoSelectButton"
+                        Style="{StaticResource DockPillButton}"
+                        Background="#00695C"
+                        BorderBrush="#4DB6AC"
+                        Content="自动选"
+                        Click="OnAutoSelectToggleClick"
+                        ToolTip="自动选择能让设备运动行程最大的节点（切场景自动切换）；手动点选后自动切为手动，点此随时切回自动"/>
+
+                <Button x:Name="PickButton"
+                        Style="{StaticResource DockPillButton}"
+                        Background="#1565C0"
+                        BorderBrush="#4FC3F7"
+                        Content="选节点"
+                        Click="OnPickClick"
+                        ToolTip="打开或切换透明骨架选点层（选点 / 鼠标穿透）"/>
+
+                <Button x:Name="FreezeButton"
+                        Style="{StaticResource DockPillButton}"
+                        Background="#3E2723"
+                        BorderBrush="#FFB300"
+                        Foreground="#FFE082"
+                        Content="定格选"
+                        Click="OnFreezeClick"
+                        ToolTip="一键打开选点层并定格当前骨架轨迹，点中绑定后自动解冻恢复穿透"/>
+
+                <Button x:Name="DriveButton"
+                        Style="{StaticResource DockPillButton}"
+                        Content="驱动中"
+                        Click="OnDriveToggleClick"
+                        ToolTip="一键暂停或恢复设备驱动输出"/>
+
+                <Button x:Name="HideOverlayButton"
+                        Style="{StaticResource DockPillButton}"
+                        Background="#3B1D1D"
+                        BorderBrush="#E57373"
+                        Content="隐藏层"
+                        Visibility="Collapsed"
+                        Click="OnHideOverlayClick"
+                        ToolTip="关闭全屏骨架悬浮层"/>
+            </StackPanel>
+
+            <!-- 收起/展开边缘小耳 -->
+            <Button x:Name="CollapseButton"
+                    Width="22"
+                    Height="24"
+                    Margin="3 0 0 0"
+                    Padding="0"
+                    Style="{StaticResource DockPillButton}"
+                    Content="‹"
+                    FontSize="13"
+                    FontWeight="Bold"
+                    Click="OnCollapseToggleClick"
+                    ToolTip="收起或展开悬浮条"/>
+        </StackPanel>
+    </Border>
+</Window>

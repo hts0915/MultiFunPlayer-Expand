@@ -1,0 +1,176 @@
+<UserControl x:Class="MultiFunPlayer.UI.Controls.Views.StartupConnectionSettingsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:s="https://github.com/canton7/Stylet"
+             xmlns:ui="clr-namespace:MultiFunPlayer.UI"
+             xmlns:vm="clr-namespace:MultiFunPlayer.UI.Controls.ViewModels"
+             d:DesignHeight="450"
+             d:DesignWidth="800"
+             x:ClassModifier="internal"
+             mc:Ignorable="d">
+    <Grid Margin="20">
+        <StackPanel>
+            <DockPanel Margin="0 0 0 8" LastChildFill="False">
+                <TextBlock DockPanel.Dock="Left"
+                           MinWidth="150"
+                           VerticalAlignment="Center"
+                           Text="启动时自动连接设备："/>
+
+                <CheckBox DockPanel.Dock="Left"
+                          VerticalAlignment="Center"
+                          IsChecked="{Binding AutoConnectOnStartup}"/>
+            </DockPanel>
+
+            <DockPanel Margin="0 0 0 8" LastChildFill="False">
+                <TextBlock DockPanel.Dock="Left"
+                           MinWidth="150"
+                           VerticalAlignment="Center"
+                           Text="数据线断开自动切蓝牙："/>
+
+                <CheckBox DockPanel.Dock="Left"
+                          VerticalAlignment="Center"
+                          IsChecked="{Binding AutoFallbackToBluetoothOnUsbDisconnect}"
+                          ToolTip="运行中数据线意外断开（拔线 / 接触不良 / 设备重启）时自动切换至蓝牙（原生 RFCOMM 直连并自动清理残留链路）；若之后数据线重连成功会自动断开蓝牙避免冲突"/>
+            </DockPanel>
+
+            <DockPanel Margin="0 0 0 8" LastChildFill="False">
+                <TextBlock DockPanel.Dock="Left"
+                           MinWidth="150"
+                           VerticalAlignment="Center"
+                           Text="蓝牙热备（无感秒切）："/>
+
+                <CheckBox DockPanel.Dock="Left"
+                          VerticalAlignment="Center"
+                          IsEnabled="{Binding AutoFallbackToBluetoothOnUsbDisconnect}"
+                          IsChecked="{Binding BluetoothHotStandbyEnabled}"
+                          ToolTip="数据线正常运行时在后台静默保持一条不发指令的蓝牙 RFCOMM 热备通道；一旦拔线或接触不良，直接零握手毫秒级接管。若设备固件不支持数据线与蓝牙同时连，可关闭此项（仍保留快速冷切）"/>
+            </DockPanel>
+
+            <DockPanel Margin="0 0 0 8" LastChildFill="False">
+                <TextBlock DockPanel.Dock="Left"
+                           MinWidth="150"
+                           VerticalAlignment="Center"
+                           Text="连接成功后提示："/>
+
+                <CheckBox DockPanel.Dock="Left"
+                          VerticalAlignment="Center"
+                          IsChecked="{Binding ShowConnectNotification}"/>
+            </DockPanel>
+
+            <DockPanel Margin="0 0 0 8" LastChildFill="False">
+                <TextBlock DockPanel.Dock="Left"
+                           MinWidth="150"
+                           VerticalAlignment="Center"
+                           Text="数据线串口匹配："/>
+
+                <TextBox DockPanel.Dock="Left"
+                         Width="220"
+                         VerticalAlignment="Center"
+                         Text="{Binding UsbSerialMatch}"/>
+            </DockPanel>
+
+            <DockPanel Margin="0 0 0 8" LastChildFill="False">
+                <TextBlock DockPanel.Dock="Left"
+                           MinWidth="150"
+                           VerticalAlignment="Center"
+                           Text="蓝牙设备名匹配："/>
+
+                <TextBox DockPanel.Dock="Left"
+                         Width="220"
+                         VerticalAlignment="Center"
+                         Text="{Binding BluetoothDeviceMatch}"/>
+            </DockPanel>
+
+            <DockPanel Margin="0 0 0 8" LastChildFill="False">
+                <TextBlock DockPanel.Dock="Left"
+                           MinWidth="150"
+                           VerticalAlignment="Center"
+                           Text="WiFi 默认协议："/>
+
+                <ComboBox DockPanel.Dock="Left"
+                          MinWidth="80"
+                          VerticalAlignment="Center"
+                          ItemsSource="{Binding WifiProtocols}"
+                          SelectedItem="{Binding DefaultWifiProtocol}">
+                    <ComboBox.ItemTemplate>
+                        <DataTemplate>
+                            <TextBlock Text="{Binding Converter={StaticResource DescriptionConverter}}"/>
+                        </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                </ComboBox>
+            </DockPanel>
+
+            <DockPanel Margin="0 0 0 12" LastChildFill="False">
+                <TextBlock DockPanel.Dock="Left"
+                           MinWidth="150"
+                           VerticalAlignment="Center"
+                           Text="WiFi 默认地址："/>
+
+                <TextBox DockPanel.Dock="Left"
+                         Width="220"
+                         VerticalAlignment="Center"
+                         Text="{Binding DefaultWifiEndpoint}"/>
+            </DockPanel>
+
+            <DockPanel Margin="0 0 0 12" LastChildFill="False">
+                <TextBlock DockPanel.Dock="Left"
+                           MinWidth="150"
+                           VerticalAlignment="Center"
+                           Text="准备 WiFi 目标前探测设备："/>
+
+                <CheckBox DockPanel.Dock="Left"
+                          VerticalAlignment="Center"
+                          IsChecked="{Binding WifiProbeEnabled}"/>
+            </DockPanel>
+
+            <TextBlock MaxWidth="440"
+                       Margin="0 0 0 6"
+                       HorizontalAlignment="Left"
+                       FontSize="12"
+                       Opacity="0.7"
+                       TextWrapping="Wrap"
+                       Text="启动时只会自动连接数据线；若开启「数据线断开自动切蓝牙」，运行中数据线意外断开时会自动尝试连接蓝牙（优先使用 Windows 原生蓝牙 RFCOMM 直连，并在首次失败时自动清理该设备的残留 ACL 链路再重连，避免设备重启后还要去系统蓝牙里手动断开重连）。之后重新连上数据线时会自动断开蓝牙防止双通道冲突。"/>
+
+            <TextBlock MaxWidth="440"
+                       Margin="0 0 0 6"
+                       HorizontalAlignment="Left"
+                       FontSize="12"
+                       Opacity="0.7"
+                       TextWrapping="Wrap"
+                       Text="数据线串口匹配按设备 ID 片段来（默认 CH340 的 VID_1A86&amp;PID_7523），多个片段用分号分隔；蓝牙设备名匹配按已配对蓝牙设备的名字来（默认 OSR6），用来找到设备的蓝牙串口。"/>
+
+            <TextBlock MaxWidth="440"
+                       Margin="0 0 0 6"
+                       HorizontalAlignment="Left"
+                       FontSize="12"
+                       Opacity="0.7"
+                       TextWrapping="Wrap"
+                       Text="WiFi 默认地址默认用 tcode.local:8000 —— 设备固件支持 mDNS，用它就不会因为设备换 IP 而失联（填 192.168.0.x:8000 这种固定 IP 也行，但路由器重新分配地址后会连不上；程序探测到原地址没响应时会自动改用 tcode.local 或扫描局域网找到新地址并填到这里）。注意电脑必须和设备在同一个网络里，否则无线连不上。"/>
+
+            <DockPanel Margin="0 0 0 6" LastChildFill="False">
+                <Button DockPanel.Dock="Left"
+                        MinWidth="150"
+                        Style="{StaticResource MaterialDesignFlatButton}"
+                        Click="{s:Action OnDetectWifiDevice}"
+                        Content="自动探测设备地址"/>
+
+                <TextBlock DockPanel.Dock="Left"
+                           Margin="8 0 0 0"
+                           VerticalAlignment="Center"
+                           FontSize="12"
+                           Opacity="0.7"
+                           TextWrapping="Wrap"
+                           Text="{Binding DetectStatus, Mode=OneWay}"/>
+            </DockPanel>
+
+            <TextBlock MaxWidth="440"
+                       HorizontalAlignment="Left"
+                       FontSize="12"
+                       Opacity="0.7"
+                       TextWrapping="Wrap"
+                       Text="UDP 是无连接的，地址填错也会显示“已连接”；所以默认会在连接前发一条查询指令（D1）确认设备真的有回应。如果你的设备不认这条指令，可以关掉上面那个开关。"/>
+        </StackPanel>
+    </Grid>
+</UserControl>
