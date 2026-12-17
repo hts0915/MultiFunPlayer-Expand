@@ -1,0 +1,14 @@
+global using System.IO;
+global using System.Windows;
+global using System.Windows.Controls;
+global using System.Windows.Input;
+global using System.Windows.Media;
+global using System.Windows.Threading;
+global using MultiFunPlayer.Common;
+global using MultiFunPlayer.Script;
+global using DouyinPlayer.Core.Library;
+global using DouyinPlayer.Core.Storage;
+global using DouyinPlayer.Core.MfpBridge;
+global using DouyinPlayer.Core.Playback;
+global using DouyinPlayer.Core.Bootstrap;
+global using DouyinPlayer.Core.UI;
