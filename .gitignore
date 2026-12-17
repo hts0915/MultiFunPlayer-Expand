@@ -60,6 +60,9 @@ project.lock.json
 project.fragment.lock.json
 artifacts/
 
+# Douyin player local native dependency (downloaded by scripts/download-libmpv.ps1)
+Plugins/DouyinPlayer/vendor/
+
 # StyleCop
 StyleCopReport.xml
 
