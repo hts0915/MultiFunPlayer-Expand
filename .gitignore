@@ -362,3 +362,6 @@ MigrationBackup/
 MultiFunPlayer.config.json
 ScriptPreset.config.json
 *.config.json.bak
+
+# Douyin player local native dependency
+Plugins/DouyinPlayer/vendor/
