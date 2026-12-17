@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <InternalsVisibleTo Include="DouyinPlayer.Core.Tests" />
+    <InternalsVisibleTo Include="DouyinPlayer.Smoke" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,64 @@
+<Window x:Class="DouyinPlayer.Core.UI.VideoOverlayWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:ui="clr-namespace:DouyinPlayer.Core.UI" Title="播放控制" WindowStyle="None" ResizeMode="NoResize" Background="Transparent" ShowInTaskbar="False" ShowActivated="False" AllowsTransparency="True" AllowDrop="True" FontFamily="Microsoft YaHei UI" Foreground="White">
+  <Window.Resources><ResourceDictionary Source="/DouyinPlayer.Core;component/UI/Themes/DouyinDarkTheme.xaml"/></Window.Resources>
+  <Grid Background="#01000000">
+    <Grid x:Name="Surface" Background="#01000000">
+      <Border VerticalAlignment="Top" Height="115" IsHitTestVisible="False"><Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#99000000"/><GradientStop Color="#00000000" Offset="1"/></LinearGradientBrush></Border.Background></Border>
+      <Border VerticalAlignment="Bottom" Height="185" IsHitTestVisible="False"><Border.Background><LinearGradientBrush StartPoint="0,1" EndPoint="0,0"><GradientStop Color="#E0000000"/><GradientStop Color="#00000000" Offset="1"/></LinearGradientBrush></Border.Background></Border>
+      <Image x:Name="Preview" Stretch="Uniform" Visibility="Collapsed" IsHitTestVisible="False"/>
+      <TextBlock x:Name="Paused" Text="▶" FontSize="64" Opacity=".8" HorizontalAlignment="Center" Visibility="Collapsed" IsHitTestVisible="False"/>
+      <TextBlock x:Name="Heart" FontFamily="Segoe UI Symbol" Text="♥" FontSize="112" Foreground="{StaticResource Accent}" HorizontalAlignment="Center" Opacity="0" IsHitTestVisible="False" RenderTransformOrigin="0.5,0.5"><TextBlock.RenderTransform><ScaleTransform/></TextBlock.RenderTransform></TextBlock>
+    </Grid>
+    <StackPanel x:Name="Welcome" HorizontalAlignment="Center" VerticalAlignment="Center">
+      <Border Width="76" Height="76" CornerRadius="24" Background="#2BFE2C55" Margin="0,0,0,22">
+        <Path Data="M0,0 L26,16 0,32 Z" Fill="{StaticResource Accent}" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="6,0,0,0"/>
+      </Border>
+      <TextBlock x:Name="WelcomeTitle" Text="把本地视频拖到这里" FontWeight="Bold" FontSize="24" HorizontalAlignment="Center"/>
+      <TextBlock Text="滚轮切换视频   ·   空格暂停   ·   双击收藏" Foreground="{StaticResource Dim}" FontSize="14" HorizontalAlignment="Center" Margin="0,12,0,24"/>
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+        <Button x:Name="Browse" Style="{StaticResource Primary}">打开视频</Button>
+        <Button x:Name="Add" Padding="18,10">＋  添加文件夹</Button>
+      </StackPanel>
+    </StackPanel>
+    <DockPanel VerticalAlignment="Top" Margin="16,12,14,0" x:Name="Header" Background="#01000000">
+      <Button x:Name="MenuButton" Style="{StaticResource Flat}" FontSize="17" ToolTip="折叠侧栏  Tab">☰</Button>
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+        <Button x:Name="Minimize" Style="{StaticResource Flat}" ToolTip="最小化">─</Button>
+        <Button x:Name="Maximize" Style="{StaticResource Flat}" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" ToolTip="全屏  F">&#xE740;</Button>
+        <Button x:Name="Exit" Style="{StaticResource Flat}" FontSize="17" ToolTip="关闭">×</Button>
+      </StackPanel>
+      <Border Style="{StaticResource Glass}" VerticalAlignment="Center" Margin="4,0,10,0">
+        <StackPanel Orientation="Horizontal"><TextBlock x:Name="Connection" Foreground="{StaticResource Cyan}" FontSize="12"/><StackPanel x:Name="Levels" Orientation="Horizontal"/></StackPanel>
+      </Border>
+      <TextBlock x:Name="FileLabel" Foreground="{StaticResource Dim}" Margin="2,0,8,0" FontSize="12"/>
+    </DockPanel>
+    <Button x:Name="ExitFullscreen" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,14,18,0"
+            Background="#CC181A22" Padding="13,9" Visibility="Collapsed" ToolTip="退出全屏  Esc / F" AutomationProperties.Name="退出全屏">
+      <StackPanel Orientation="Horizontal">
+        <Path Stroke="White" StrokeThickness="1.6" Data="M0,5 H5 V0 M11,0 V5 H16 M0,11 H5 V16 M11,16 V11 H16" VerticalAlignment="Center"/>
+        <TextBlock Text="退出全屏" Margin="8,0,0,0"/>
+      </StackPanel>
+    </Button>
+    <Border x:Name="Conflict" Style="{StaticResource Glass}" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="12,64,12,0" Visibility="Collapsed">
+      <DockPanel><Button x:Name="Ignore" DockPanel.Dock="Right">忽略</Button><Button x:Name="StopExternal" DockPanel.Dock="Right">尝试暂停外部播放</Button><TextBlock x:Name="ConflictText" TextWrapping="Wrap" Margin="0,0,8,0"/></DockPanel>
+    </Border>
+    <Viewbox x:Name="Rail" Stretch="Uniform" StretchDirection="DownOnly" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,94,16,130">
+      <StackPanel x:Name="Actions"/>
+    </Viewbox>
+    <Border x:Name="ToastBox" Visibility="Collapsed" VerticalAlignment="Bottom" HorizontalAlignment="Center" Style="{StaticResource Glass}" Margin="66,0,80,150"><TextBlock x:Name="ToastText" TextWrapping="Wrap"/></Border>
+    <StackPanel VerticalAlignment="Bottom" Margin="24,0,24,14" x:Name="Footer">
+      <DockPanel Margin="0,0,0,5">
+        <Button x:Name="Badge" DockPanel.Dock="Right" Background="#CC292C36" Foreground="{StaticResource Cyan}" Padding="10,5"/>
+        <TextBlock x:Name="TitleText" FontSize="19" FontWeight="Bold"/>
+      </DockPanel>
+      <TextBlock x:Name="Info" Foreground="#DEFFFFFF" FontSize="12"/>
+      <ui:DouyinHeatmapSeekBar x:Name="SeekBar" Height="40"/>
+      <DockPanel>
+        <Button x:Name="Play" Style="{StaticResource Flat}" FontSize="16">▶</Button>
+        <Button DockPanel.Dock="Right" x:Name="Next" Style="{StaticResource Flat}">下一条 ↓</Button>
+        <Button DockPanel.Dock="Right" x:Name="Prev" Style="{StaticResource Flat}">上一条 ↑</Button>
+        <Button DockPanel.Dock="Right" x:Name="Loop" Style="{StaticResource Flat}"/>
+        <TextBlock x:Name="Clock" FontFamily="Consolas" Typography.NumeralAlignment="Tabular" Margin="6,0" FontSize="14"/>
+      </DockPanel>
+    </StackPanel>
+  </Grid>
+</Window>

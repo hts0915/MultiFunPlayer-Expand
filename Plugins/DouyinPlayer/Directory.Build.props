@@ -1,0 +1,16 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <MfpDir Condition="'$(MfpDir)' == ''">D:\Application\OSR6\MultiFunPlayer 中文增强版</MfpDir>
+    <CopyHost Condition="'$(CopyHost)' == '' and '$(MSBuildProjectName)' == 'DouyinPlayer.Core'">false</CopyHost>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="$(MfpDir)\MultiFunPlayer.dll;$(MfpDir)\Newtonsoft.Json.dll;$(MfpDir)\NLog.dll;$(MfpDir)\Stylet.dll;$(MfpDir)\MaterialDesignThemes.Wpf.dll;$(MfpDir)\MahApps.Metro.dll">
+      <Private Condition="'$(CopyHost)' == 'false'">false</Private>
+    </Reference>
+  </ItemGroup>
+</Project>
