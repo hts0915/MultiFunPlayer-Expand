@@ -36,6 +36,7 @@ public sealed class DouyinHeatmapSeekBar : FrameworkElement
             e.Handled = true;
         };
         Unloaded += (_, _) => tip.IsOpen = false;
+        IsVisibleChanged += (_, _) => { if (!IsVisible) tip.IsOpen = false; };
     }
     void Expand(bool on)
     {

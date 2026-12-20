@@ -8,8 +8,7 @@ internal sealed class DouyinPluginTabView : IDisposable
     const string HostViews = "MultiFunPlayer.UI.Controls.Views.";
     internal PluginViewBase View { get; } = new();
     readonly PluginController controller;
-    PlayerCard card;
-    readonly StackPanel fallback = new();
+    readonly Button fallback;
     readonly DispatcherTimer retry = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(400) };
     MediaSourceTab? media;
     TabItem? originalTab;
@@ -19,17 +18,24 @@ internal sealed class DouyinPluginTabView : IDisposable
     internal DouyinPluginTabView(PluginController controller)
     {
         this.controller = controller;
-        card = new(controller);
-        fallback.Children.Add(card);
+        fallback = Ui.Button("连接", ToggleConnection);
         View.Content = fallback;
         View.ToolBarContent = new TextBlock { Text = "抖音" };
         retry.Tick += (_, _) => Attach();
     }
 
-    internal void Refresh(PluginController controller)
+    void ToggleConnection()
     {
-        card.Refresh();
-        media?.Update(controller.Player != null);
+        if (disposed) return;
+        if (controller.Player is { } player) player.Close();
+        else controller.OpenOrActivatePlayerWindow();
+    }
+
+    internal void Refresh()
+    {
+        bool open = controller.Player != null;
+        fallback.Content = open ? "断开连接" : "连接";
+        media?.Update(open);
     }
 
     internal void Mount()
@@ -70,8 +76,8 @@ internal sealed class DouyinPluginTabView : IDisposable
             Detach();
             if (target is { IsLoaded: true } && MediaSourceTab.Supports(target))
             {
-                fallback.Children.Remove(card);
-                media = new MediaSourceTab(target, card);
+                media = new MediaSourceTab(target, ToggleConnection);
+                Refresh();
                 target.Unloaded += LayoutChanged;
             }
         }
@@ -109,11 +115,6 @@ internal sealed class DouyinPluginTabView : IDisposable
         media.Tabs.Unloaded -= LayoutChanged;
         media.Dispose();
         media = null;
-        if (disposed) return;
-        // The previous template may still own its visual until the next layout pass.
-        card = new PlayerCard(controller);
-        card.Refresh();
-        fallback.Children.Add(card);
     }
 
     void RestoreTab()

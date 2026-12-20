@@ -16,7 +16,22 @@ public partial class DouyinPlayerWindow
         if (Current?.Key == video.Key) overlay.Like(favorite, favorite);
         RefreshLibrary();
     }
-    internal void ShowFavorites(MediaItem? video)
+    internal void ToggleMark()
+    {
+        if (Current is not { } video) return;
+        bool marked = Data.ToggleMark(video.FilePath);
+        Store.Save();
+        RefreshMark();
+        controller.Refresh();
+        overlay.Toast(marked ? $"已标记 · 共 {Data.MarkedVideos.Count} 条" : "已取消标记");
+    }
+    internal void RefreshMark() => overlay?.Mark(Current != null && Data.IsMarked(Current.FilePath));
+    internal void NotifyMarks(string message) => overlay?.Toast(message);
+    internal int MarkCount => Data.MarkedVideos.Count;
+    internal bool OpeningMarks => controller.OpeningMarks;
+    internal void OpenMarkedFolders() => controller.OpenMarkedFolders(this);
+    internal void ClearMarks() => controller.ClearMarks(this);
+    internal void ShowFavorites()
     {
         if (full) Full();
         if (Settings.Collapsed) Fold();
@@ -24,8 +39,53 @@ public partial class DouyinPlayerWindow
         folder = tag = null;
         Search.Clear();
         RefreshLibrary();
-        if (video != null && Current?.Key != video.Key && feed.Items.Contains(video))
-            Play(feed.Select(video));
+    }
+    internal void ShowSettings()
+    {
+        var body = new StackPanel();
+        var dialog = Ui.Dialog(this, "播放器设置", body);
+        var row = new DockPanel { Margin = new(4, 6, 4, 18) };
+        row.Children.Add(new TextBlock { Text = "收藏权重", Margin = new(0, 0, 16, 0) });
+        var label = new TextBlock { Text = $"{Settings.FavoriteWeight}×", Foreground = Ui.Brush("#25F4EE"), Margin = new(16, 0, 0, 0) };
+        DockPanel.SetDock(label, Dock.Right);
+        row.Children.Add(label);
+        var slider = new Slider
+        {
+            Minimum = 1, Maximum = 5, Value = Settings.FavoriteWeight, IsSnapToTickEnabled = true,
+            TickFrequency = 1, SmallChange = 1, LargeChange = 1, IsMoveToPointEnabled = true,
+            ToolTip = "随机刷时每条收藏视频的相对权重，1× 表示与普通视频相同"
+        };
+        System.Windows.Automation.AutomationProperties.SetName(slider, "随机刷收藏权重");
+        slider.ValueChanged += (_, e) =>
+        {
+            Settings.FavoriteWeight = (int)Math.Round(e.NewValue);
+            label.Text = $"{Settings.FavoriteWeight}×";
+            Store.Save(settings: true);
+            RefreshLibrary();
+        };
+        row.Children.Add(slider);
+        body.Children.Add(row);
+        void Option(string title, bool enabled, Action<bool> set)
+        {
+            var check = new CheckBox { Content = title, IsChecked = enabled };
+            check.Click += (_, _) => { set(check.IsChecked == true); Store.Save(settings: true); };
+            body.Children.Add(check);
+        }
+        Option("打开播放窗时最小化 MFP", Settings.MinimizeHost, value => Settings.MinimizeHost = value);
+        Option("检测到外部播放器连接时提醒", Settings.WarnExternal, value => Settings.WarnExternal = value);
+        var tools = new WrapPanel { Margin = new(0, 14, 0, 10) };
+        tools.Children.Add(Ui.Button("管理视频目录", () => controller.Manage(dialog)));
+        tools.Children.Add(Ui.Button("立即重新扫描", () => controller.Scan(true)));
+        tools.Children.Add(Ui.Button("清理缩略图缓存", controller.ClearCache));
+        tools.Children.Add(Ui.Button("恢复默认窗口位置", () => { dialog.Close(); controller.ResetBounds(); }));
+        body.Children.Add(tools);
+        var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new(4), Foreground = Ui.Brush("#B7B8C4") };
+        void UpdateStatus() => status.Text = Store.Error ?? (controller.Upgraded ? "检测到宿主已更新，如遇异常请重新运行部署脚本" : controller.Status);
+        body.Children.Add(status);
+        UpdateStatus();
+        controller.StatusChanged += UpdateStatus;
+        try { dialog.ShowDialog(); }
+        finally { controller.StatusChanged -= UpdateStatus; }
     }
     internal void TagDialog()
     {
@@ -179,12 +239,12 @@ public partial class DouyinPlayerWindow
             WindowState = priorState;
         }
         full = !full;
-        overlay.Header.Visibility = full ? Visibility.Collapsed : Visibility.Visible;
-        overlay.ExitFullscreen.Visibility = full ? Visibility.Visible : Visibility.Collapsed;
+        overlay.SetFullscreen(full);
     }
     void KeyDownShared(object sender, KeyEventArgs e)
     {
         if (Keyboard.FocusedElement is TextBox || !initialized) return;
+        overlay.ShowControls();
         double step = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? 15 : 5;
         if (e.IsRepeat && e.Key is not (Key.Up or Key.Down or Key.Left or Key.J or Key.K)) { e.Handled = true; return; }
         switch (e.Key)
@@ -195,6 +255,7 @@ public partial class DouyinPlayerWindow
             case Key.Right: if (step == 15) sync?.Seek((sync.Last?.Position ?? 0) + step); else { keyHeld = true; rightKey.Start(); } break;
             case Key.Space: Pause(); break;
             case Key.L: Favorite(); break;
+            case Key.B when Keyboard.Modifiers == ModifierKeys.None: ToggleMark(); break;
             case Key.Tab: Fold(); break;
             case Key.M: Volume(0); break;
             case Key.A: Audio(); break;

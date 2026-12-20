@@ -1,0 +1,21 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:material="http://materialdesigninxaml.net/winfx/xaml/themes">
+    <DataTemplate x:Key="ConnectionBar">
+        <Grid Height="36" Background="{DynamicResource MaterialDesignToolBarBackground}">
+            <Button x:Name="Connect" HorizontalAlignment="Left" Width="36" Height="36"
+                    Style="{DynamicResource MaterialDesignProgressToolBarButton}"
+                    Command="{Binding ToggleConnection}" CommandParameter="{Binding}"
+                    ToolTip="连接" AutomationProperties.Name="连接">
+                <material:PackIcon x:Name="Icon" Width="19" Height="19" Kind="Play"/>
+            </Button>
+        </Grid>
+        <DataTemplate.Triggers>
+            <DataTrigger Binding="{Binding Status}" Value="Connected">
+                <Setter TargetName="Icon" Property="Kind" Value="Stop"/>
+                <Setter TargetName="Connect" Property="ToolTip" Value="断开连接"/>
+                <Setter TargetName="Connect" Property="AutomationProperties.Name" Value="断开连接"/>
+            </DataTrigger>
+        </DataTemplate.Triggers>
+    </DataTemplate>
+</ResourceDictionary>

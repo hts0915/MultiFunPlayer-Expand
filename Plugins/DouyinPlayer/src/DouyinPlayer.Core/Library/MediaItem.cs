@@ -6,6 +6,11 @@ namespace DouyinPlayer.Core.Library;
 
 public sealed record MediaItem(string FilePath)
 {
+    // WPF indexes selected items by hash while playback updates their metadata.
+    public bool Equals(MediaItem? other) =>
+        other is not null && StringComparer.OrdinalIgnoreCase.Equals(FilePath, other.FilePath);
+    public override int GetHashCode() => StringComparer.OrdinalIgnoreCase.GetHashCode(FilePath);
+
     public string FileName => Path.GetFileName(FilePath);
     public string FileStem => Path.GetFileNameWithoutExtension(FilePath);
     public string FolderPath => Path.GetDirectoryName(FilePath)!;

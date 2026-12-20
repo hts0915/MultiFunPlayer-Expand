@@ -37,7 +37,7 @@ Copy-Item -LiteralPath $native -Destination "$dest\native" -Force
 (Get-FileHash -LiteralPath $hostDll).Hash | Set-Content -LiteralPath "$dest\host-fingerprint.txt" -Encoding ascii
 Copy-Item -LiteralPath "$root\src\DouyinPlayer.PluginEntry\DouyinPlayer.cs" -Destination $plugins -Force
 Write-Host "部署完成 $dest"
-Write-Host '请启动 MultiFunPlayer，在右侧播放器栏选择「抖音」标签，点击「打开播放器」。'
+Write-Host '请启动 MultiFunPlayer，选择右侧「抖音」标签，再点击「连接」打开播放器。'
 
 
 

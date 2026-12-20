@@ -37,6 +37,7 @@ public partial class DouyinPlayerWindow : Window
         this.host = host;
         InitializeComponent();
         FavoritesBar.Click += (_, _) => { filter = 2; RefreshLibrary(); };
+        Options.Click += (_, _) => ShowSettings();
         RestoreBoundsFromSettings();
         Sidebar.Width = Settings.Collapsed ? 0 : 248;
         Loaded += OnLoaded;
@@ -224,6 +225,7 @@ public partial class DouyinPlayerWindow : Window
         var start = meta.LastPositionSec;
         if (!double.IsFinite(start) || start < 0 || video.DurationSec > 0 && start >= video.DurationSec - 1) start = 0;
         overlay.SwitchTo(video, direction, meta.IsFavorite, controller.Thumbs.Request(video));
+        overlay.Mark(Data.IsMarked(video.FilePath));
         foreach (var item in feed.Nearby()) controller.Thumbs.Request(item);
         _ = sync.Switch(video, start, meta.ScriptOverrides.GetValueOrDefault("ALL"));
         Highlight();
@@ -249,9 +251,20 @@ public partial class DouyinPlayerWindow : Window
         }
         catch (IOException ex) { overlay.Toast(ex.Message); }
     }
+    internal static OpenFileDialog CreateVideoDialog(MediaItem? current)
+    {
+        var dlg = new OpenFileDialog
+        {
+            Filter = "所有文件 (*.*)|*.*|仅视频|*.mp4;*.mkv;*.mov;*.webm;*.avi;*.ts;*.m4v;*.wmv;*.flv",
+            FilterIndex = current == null ? 2 : 1
+        };
+        if (current?.FolderPath is { } directory && Directory.Exists(directory))
+            dlg.InitialDirectory = directory;
+        return dlg;
+    }
     internal void Browse()
     {
-        var dlg = new OpenFileDialog { Filter = "本地视频|*.mp4;*.mkv;*.mov;*.webm;*.avi;*.ts;*.m4v;*.wmv;*.flv" };
+        var dlg = CreateVideoDialog(Current);
         if (dlg.ShowDialog(this) == true) OpenVideo(dlg.FileName);
     }
     void OnDrop(object sender, DragEventArgs e)

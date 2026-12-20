@@ -2,8 +2,10 @@
   <Window.Resources><ResourceDictionary Source="/DouyinPlayer.Core;component/UI/Themes/DouyinDarkTheme.xaml"/></Window.Resources>
   <Grid Background="#01000000">
     <Grid x:Name="Surface" Background="#01000000">
-      <Border VerticalAlignment="Top" Height="115" IsHitTestVisible="False"><Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#99000000"/><GradientStop Color="#00000000" Offset="1"/></LinearGradientBrush></Border.Background></Border>
-      <Border VerticalAlignment="Bottom" Height="185" IsHitTestVisible="False"><Border.Background><LinearGradientBrush StartPoint="0,1" EndPoint="0,0"><GradientStop Color="#E0000000"/><GradientStop Color="#00000000" Offset="1"/></LinearGradientBrush></Border.Background></Border>
+      <Grid x:Name="Shading" IsHitTestVisible="False">
+        <Border VerticalAlignment="Top" Height="115"><Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#99000000"/><GradientStop Color="#00000000" Offset="1"/></LinearGradientBrush></Border.Background></Border>
+        <Border VerticalAlignment="Bottom" Height="185"><Border.Background><LinearGradientBrush StartPoint="0,1" EndPoint="0,0"><GradientStop Color="#E0000000"/><GradientStop Color="#00000000" Offset="1"/></LinearGradientBrush></Border.Background></Border>
+      </Grid>
       <Image x:Name="Preview" Stretch="Uniform" Visibility="Collapsed" IsHitTestVisible="False"/>
       <TextBlock x:Name="Paused" Text="▶" FontSize="64" Opacity=".8" HorizontalAlignment="Center" Visibility="Collapsed" IsHitTestVisible="False"/>
       <TextBlock x:Name="Heart" FontFamily="Segoe UI Symbol" Text="♥" FontSize="112" Foreground="{StaticResource Accent}" HorizontalAlignment="Center" Opacity="0" IsHitTestVisible="False" RenderTransformOrigin="0.5,0.5"><TextBlock.RenderTransform><ScaleTransform/></TextBlock.RenderTransform></TextBlock>

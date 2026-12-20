@@ -6,6 +6,8 @@ public sealed class PluginController(IMfpHostBridge host) : IDisposable
     readonly MediaLibraryScanner scanner = new();
     readonly string root = AppContext.BaseDirectory;
     CancellationTokenSource? scan;
+    CancellationTokenSource? openingMarks;
+    internal bool OpeningMarks => openingMarks != null;
     DouyinPluginTabView? tab;
     DispatcherTimer? watcherDelay;
     volatile bool disposed;
@@ -14,6 +16,7 @@ public sealed class PluginController(IMfpHostBridge host) : IDisposable
     internal ThumbnailGenerator Thumbs { get; private set; } = null!;
     internal DouyinPlayerWindow? Player { get; private set; }
     internal string Status { get; private set; } = "选择目录或拖入本地视频";
+    internal event Action? StatusChanged;
     internal bool Upgraded { get; private set; }
     public UIElement CreatePluginTabView() => (tab ??= new(this)).View;
     internal bool HasScript(MediaItem v) => v.HasScript || Store.Data.Find(v)?.ScriptOverrides.Count > 0;
@@ -42,8 +45,8 @@ public sealed class PluginController(IMfpHostBridge host) : IDisposable
 
     internal void Refresh(string? status = null)
     {
-        if (status != null) Status = status;
-        tab?.Refresh(this);
+        if (status != null) { Status = status; StatusChanged?.Invoke(); }
+        tab?.Refresh();
     }
     internal async void Scan(bool force = false)
     {
@@ -135,9 +138,44 @@ public sealed class PluginController(IMfpHostBridge host) : IDisposable
         Player?.FavoriteChanged(video, favorite);
         Refresh();
     }
-    public void OpenOrActivatePlayerWindow() => Open(null);
-    internal void OpenFavorites(MediaItem? video) => Open(player => player.ShowFavorites(video));
-    void Open(Action<DouyinPlayerWindow>? afterOpen) => Post(() =>
+    internal void ClearMarks(Window owner)
+    {
+        var marks = Store.Data.MarkedVideos;
+        if (marks.Count == 0 || OpeningMarks) return;
+        if (MessageBox.Show(owner, $"清空全部 {marks.Count} 条标记？视频文件和收藏会保留。", "清空标记",
+            MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        marks.Clear();
+        Store.Save();
+        Player?.RefreshMark();
+        Refresh("已清空标记");
+    }
+    internal async void OpenMarkedFolders(Window owner)
+    {
+        if (OpeningMarks || disposed) return;
+        var files = Store.Data.MarkedVideos.ToArray();
+        if (files.Length == 0) return;
+        if (files.Length > 15 && MessageBox.Show(owner, $"将在资源管理器打开 {files.Length} 个标签页，继续吗？",
+            "打开标记视频位置", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        using var operation = openingMarks = new();
+        Refresh("正在打开标记视频位置…");
+        try
+        {
+            string result = await ExplorerTabs.OpenAsync(files, operation.Token);
+            if (!disposed) { Refresh(result); Player?.NotifyMarks(result); }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            NLog.LogManager.GetCurrentClassLogger().Warn(ex, "打开标记视频位置失败");
+            if (!disposed) { Refresh("无法打开资源管理器"); Player?.NotifyMarks(Status); }
+        }
+        finally
+        {
+            openingMarks = null;
+            if (!disposed) Refresh();
+        }
+    }
+    public void OpenOrActivatePlayerWindow() => Post(() =>
     {
         if (!ready) return;
         if (Player == null)
@@ -163,11 +201,6 @@ public sealed class PluginController(IMfpHostBridge host) : IDisposable
             if (Player.WindowState == WindowState.Minimized) Player.WindowState = WindowState.Normal;
             Player.Activate();
         }
-        if (afterOpen != null && Player is { } window)
-        {
-            if (window.IsLoaded) afterOpen(window);
-            else window.Loaded += (_, _) => afterOpen(window);
-        }
     });
     public void Receive(object msg) => Post(() => Player?.Receive(msg));
     public void Navigate(int direction) => Post(() => Player?.Move(direction));
@@ -178,6 +211,7 @@ public sealed class PluginController(IMfpHostBridge host) : IDisposable
         void Close()
         {
             watcherDelay?.Stop();
+            openingMarks?.Cancel();
             tab?.Dispose();
             scan?.Cancel();
             scanner.Dispose();

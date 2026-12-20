@@ -11,7 +11,7 @@ internal sealed class MediaSourceTab : INotifyPropertyChanged, IDisposable
     internal TabControl Tabs { get; }
     public string Name => "抖音";
     public ConnectionStatus Status { get; private set; }
-    public PlayerCard Card { get; }
+    public ICommand ToggleConnection { get; }
     public event PropertyChangedEventHandler? PropertyChanged;
 
     readonly Binding itemsBinding, activeBinding;
@@ -23,19 +23,24 @@ internal sealed class MediaSourceTab : INotifyPropertyChanged, IDisposable
         && BindingOperations.GetBinding(tabs, ItemsControl.ItemsSourceProperty)?.Path.Path == "Items"
         && BindingOperations.GetBinding(tabs, TabControl.SelectedItemProperty)?.Path.Path == "ActiveItem";
 
-    internal MediaSourceTab(TabControl tabs, PlayerCard card)
+    internal MediaSourceTab(TabControl tabs, Action toggleConnection)
     {
         Tabs = tabs;
-        Card = card;
-        Update(card.IsPlayerOpen);
+        ToggleConnection = new MultiFunPlayer.UI.RelayCommand<MediaSourceTab>(_ => toggleConnection());
+        Update(false);
         itemsBinding = BindingOperations.GetBinding(tabs, ItemsControl.ItemsSourceProperty)!;
         activeBinding = BindingOperations.GetBinding(tabs, TabControl.SelectedItemProperty)!;
         content = tabs.ContentTemplate;
         sources = new CollectionContainer { Collection = tabs.ItemsSource };
+        var resources = new ResourceDictionary
+        {
+            Source = new Uri("/DouyinPlayer.Core;component/UI/PluginTab/Connection.xaml", UriKind.Relative)
+        };
+        var connection = (DataTemplate)resources["ConnectionBar"];
 
         BindingOperations.ClearBinding(tabs, TabControl.SelectedItemProperty);
         tabs.ContentTemplate = null;
-        tabs.ContentTemplateSelector = new ContentSelector(content, (DataTemplate)card.FindResource("PlayerTabContent"));
+        tabs.ContentTemplateSelector = new ContentSelector(content, connection);
         tabs.ItemsSource = new CompositeCollection { this, sources };
         tabs.SetBinding(TabControl.SelectedItemProperty, new Binding("ActiveItem")
         {

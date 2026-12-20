@@ -43,6 +43,14 @@ internal sealed class UserData
     public int SchemaVersion { get; set; } = 1;
     public List<Folder> Folders { get; set; } = [];
     public List<Tag> Tags { get; set; } = [];
+    public List<string> MarkedVideos { get; set; } = [];
+    public bool IsMarked(string path) => MarkedVideos.Contains(path, StringComparer.OrdinalIgnoreCase);
+    public bool ToggleMark(string path)
+    {
+        if (MarkedVideos.RemoveAll(p => StringComparer.OrdinalIgnoreCase.Equals(p, path)) > 0) return false;
+        MarkedVideos.Add(path);
+        return true;
+    }
     public Dictionary<string, VideoMeta> VideoMeta { get; set; } = [];
     public VideoMeta For(MediaItem video)
     {

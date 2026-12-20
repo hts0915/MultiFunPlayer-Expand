@@ -10,16 +10,31 @@ public partial class VideoOverlayWindow : Window
     readonly DispatcherTimer single = new() { Interval = TimeSpan.FromMilliseconds(230) };
     readonly DispatcherTimer hold = new() { Interval = TimeSpan.FromMilliseconds(300) };
     readonly Dictionary<DeviceAxis, (TextBlock Label, Border Meter)> levels = new();
-    readonly TextBlock like, audio, sound, speed;
+    readonly TextBlock like, mark, markIcon, audio, sound, speed;
+    bool marked;
     bool held;
     string? ignored, conflict;
     string lastTime = "";
     bool? paused;
     double lastSpeed;
+    const int HideDelayMs = 2500;
+    bool fullscreen, controlsHidden;
+    long lastInput;
+    Point lastPointer;
     internal VideoOverlayWindow(DouyinPlayerWindow main)
     {
         this.main = main;
         InitializeComponent();
+        PreviewMouseMove += (_, e) =>
+        {
+            // Changing visibility can trigger a WPF mouse move without any physical motion.
+            var point = e.GetPosition(this);
+            if (point == lastPointer) return;
+            lastPointer = point;
+            ShowControls();
+        };
+        PreviewMouseDown += (_, _) => ShowControls();
+        PreviewMouseUp += (_, _) => ShowControls();
         Header.MouseLeftButtonDown += main.DragTitle;
         Minimize.Click += (_, _) => main.WindowState = WindowState.Minimized;
         Maximize.Click += (_, _) => main.Full();
@@ -56,12 +71,14 @@ public partial class VideoOverlayWindow : Window
         Surface.LostMouseCapture += (_, _) => { hold.Stop(); if (held) main.Boost(false); held = false; };
         PreviewMouseWheel += (_, e) =>
         {
+            ShowControls();
             if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) main.Volume(Math.Sign(e.Delta) * 5);
             else main.Move(-Math.Sign(e.Delta));
             e.Handled = true;
         };
         Closed += (_, _) => { toastTimer.Stop(); single.Stop(); hold.Stop(); };
         like = ActionButton("\uEB51", "收藏", () => main.Favorite());
+        markIcon = ActionButton("\uE7C1", "标记", main.ToggleMark, out mark);
         ActionButton("\uE8EC", "标签", main.TagDialog);
         ActionButton("\uE9D9", "脚本", main.Scripts);
         audio = ActionButton("\uE8D6", "随动", main.Audio);
@@ -80,11 +97,42 @@ public partial class VideoOverlayWindow : Window
         Empty("把本地视频拖到这里");
     }
 
+    internal void SetFullscreen(bool value)
+    {
+        fullscreen = value;
+        Header.Visibility = value ? Visibility.Collapsed : Visibility.Visible;
+        lastPointer = Mouse.GetPosition(this);
+        lastInput = Environment.TickCount64;
+        SetControlsHidden(false);
+    }
+
+    internal void ShowControls()
+    {
+        if (!fullscreen) return;
+        lastInput = Environment.TickCount64;
+        if (controlsHidden) SetControlsHidden(false);
+    }
+
+    void SetControlsHidden(bool hidden)
+    {
+        controlsHidden = hidden;
+        Cursor = hidden ? Cursors.None : null;
+        Shading.Visibility = hidden ? Visibility.Collapsed : Visibility.Visible;
+        ExitFullscreen.Visibility = fullscreen && !hidden ? Visibility.Visible : Visibility.Collapsed;
+        Rail.Visibility = Footer.Visibility = !hidden && Welcome.Visibility != Visibility.Visible
+            ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     TextBlock ActionButton(string glyph, string title, Action action, bool returnTitle = false)
+    {
+        var icon = ActionButton(glyph, title, action, out var text);
+        return returnTitle ? text : icon;
+    }
+    TextBlock ActionButton(string glyph, string title, Action action, out TextBlock text)
     {
         var stack = new StackPanel();
         var icon = new TextBlock { Text = glyph, FontFamily = new("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 23, HorizontalAlignment = HorizontalAlignment.Center };
-        var text = new TextBlock { Text = title, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center, Margin = new(0, 5, 0, 0) };
+        text = new TextBlock { Text = title, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center, Margin = new(0, 5, 0, 0) };
         stack.Children.Add(icon); stack.Children.Add(text);
         var button = Ui.Button("", action);
         button.Content = stack;
@@ -93,7 +141,13 @@ public partial class VideoOverlayWindow : Window
         button.Width = 54;
         button.Margin = new(2, 4, 2, 4);
         Actions.Children.Add(button);
-        return returnTitle ? text : icon;
+        return icon;
+    }
+    internal void Mark(bool marked)
+    {
+        this.marked = marked;
+        mark.Text = marked ? "已标记" : "标记";
+        mark.Foreground = markIcon.Foreground = marked ? Ui.Brush("#FFCB58") : Brushes.White;
     }
     void Menu()
     {
@@ -102,8 +156,19 @@ public partial class VideoOverlayWindow : Window
         menu.AddMenu("添加文件夹…", () => main.AddFolder());
         menu.AddMenu("播放 / 暂停      Space", main.Pause);
         menu.AddMenu("收藏      L", () => main.Favorite());
+        menu.AddMenu("我的收藏", main.ShowFavorites);
+        if (main.Current != null) menu.AddMenu(marked ? "取消标记      B" : "标记      B", main.ToggleMark);
+        var locations = new MenuItem
+        {
+            Header = main.OpeningMarks ? "正在打开标记视频位置…" : $"打开标记视频位置（{main.MarkCount}）",
+            IsEnabled = main.MarkCount > 0 && !main.OpeningMarks
+        };
+        locations.Click += (_, _) => main.OpenMarkedFolders();
+        menu.Items.Add(locations);
+        if (main.MarkCount > 0 && !main.OpeningMarks) menu.AddMenu("清空标记…", main.ClearMarks);
         menu.AddMenu("切换播放模式      R", () => main.ModeClick());
         menu.AddMenu("静音      M", () => main.Volume(0));
+        menu.AddMenu("播放器设置…", main.ShowSettings);
         menu.AddMenu("全屏 / 退出全屏      F", main.Full);
         menu.AddMenu("关闭播放器", main.Close);
         menu.IsOpen = true;
@@ -151,7 +216,8 @@ public partial class VideoOverlayWindow : Window
     {
         WelcomeTitle.Text = title;
         Welcome.Visibility = Visibility.Visible;
-        Rail.Visibility = Footer.Visibility = Preview.Visibility = Paused.Visibility = Visibility.Collapsed;
+        Preview.Visibility = Paused.Visibility = Visibility.Collapsed;
+        SetControlsHidden(false);
         FileLabel.Text = "";
     }
     internal void SwitchTo(MediaItem v, int direction, bool favorite, string? image)
@@ -159,7 +225,7 @@ public partial class VideoOverlayWindow : Window
         single.Stop();
         paused = null;
         Welcome.Visibility = Paused.Visibility = Visibility.Collapsed;
-        Rail.Visibility = Footer.Visibility = Visibility.Visible;
+        if (!controlsHidden) Rail.Visibility = Footer.Visibility = Visibility.Visible;
         FileLabel.Text = v.FileName;
         TitleText.Text = v.FileStem;
         Info.Text = Path.GetFileName(v.FolderPath);
@@ -181,6 +247,13 @@ public partial class VideoOverlayWindow : Window
     }
     internal void Position(PlaybackFrame frame)
     {
+        if (fullscreen)
+        {
+            // Keep controls available during seeks, button presses and popup menus.
+            if (frame.Paused || Mouse.Captured != null) ShowControls();
+            else if (!controlsHidden && Environment.TickCount64 - lastInput >= HideDelayMs)
+                SetControlsHidden(true);
+        }
         SeekBar.ShowPosition(frame.Position);
         var time = Ui.Time(frame.Position) + " / " + Ui.Time(frame.Duration);
         if (lastTime != time) Clock.Text = lastTime = time;

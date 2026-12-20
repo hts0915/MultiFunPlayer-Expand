@@ -27,6 +27,60 @@ public sealed class CoreTests : IDisposable
     public void Dispose() => Directory.Delete(root, true);
 
     [Fact]
+    public void OpenVideoDialogFollowsCurrentFolderAndFallsBackWhenUnavailable()
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(root, "视频 A")).FullName;
+        var video = new MediaItem(Path.Combine(folder, "clip.mp4"));
+        var dialog = DouyinPlayerWindow.CreateVideoDialog(video);
+        Assert.Equal(folder, dialog.InitialDirectory);
+        var filters = dialog.Filter.Split('|');
+        Assert.Equal("*.*", filters[dialog.FilterIndex * 2 - 1]);
+        var welcome = DouyinPlayerWindow.CreateVideoDialog(null);
+        Assert.Contains("*.mp4", welcome.Filter.Split('|')[welcome.FilterIndex * 2 - 1]);
+        Assert.Equal(root, DouyinPlayerWindow.CreateVideoDialog(new(Path.Combine(root, "next.mkv"))).InitialDirectory);
+
+        Directory.Delete(folder);
+        Assert.True(string.IsNullOrEmpty(DouyinPlayerWindow.CreateVideoDialog(video).InitialDirectory));
+        Assert.True(string.IsNullOrEmpty(DouyinPlayerWindow.CreateVideoDialog(null).InitialDirectory));
+    }
+
+    [Fact]
+    public async Task PreviousVideoKeepsOneSelectionAfterPlaybackMetadataChanges()
+    {
+        var result = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var videos = new[] { new MediaItem("first.mp4"), new MediaItem("second.mp4"), new MediaItem("third.mp4") };
+                var feed = new FeedPlaylistEngine();
+                feed.Rebuild(videos, PlayMode.Sequential);
+                var list = new System.Windows.Controls.ListBox { ItemsSource = videos };
+                list.SelectedItem = feed.Select(videos[0]);
+                foreach (int direction in new[] { 1, 1, -1, -1, 1, -1 })
+                {
+                    var playing = feed.Current!;
+                    playing.DurationSec = 60;
+                    playing.Width = 1920;
+                    playing.Height = 1080;
+                    playing.MatchedAxes = ["L0", "R2"];
+                    list.Items.Refresh();
+                    list.SelectedItem = feed.Move(direction);
+                    Assert.Same(feed.Current, list.SelectedItem);
+                    Assert.Single(list.SelectedItems);
+                }
+                Assert.Same(videos[0], list.SelectedItem);
+                result.SetResult();
+            }
+            catch (Exception ex) { result.SetException(ex); }
+            finally { System.Windows.Threading.Dispatcher.CurrentDispatcher.InvokeShutdown(); }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        await result.Task;
+    }
+
+    [Fact]
     public void MatchLocalLibraryMultiAxisAndZip()
     {
         var local = Directory.CreateDirectory(Path.Combine(root, "media", "clips")).FullName;
@@ -179,6 +233,27 @@ public sealed class CoreTests : IDisposable
         Assert.Equal(0, heat[2].Min);
         Assert.Equal(1, heat[2].Max);
         Assert.Empty(Heatmap.Build([], 0, 100));
+    }
+
+    [Fact]
+    public void MarksPersistSeparatelyFromFavoritesAndKeepSameFolderVideosDistinct()
+    {
+        var first = Path.Combine(root, "视频 A.mp4");
+        var second = Path.Combine(root, "视频 B.mp4");
+        var store = new LibraryStore(root);
+        store.Data.For(new(first)).IsFavorite = true;
+        Assert.True(store.Data.ToggleMark(first));
+        Assert.True(store.Data.ToggleMark(second));
+        store.Save();
+        store.Finish();
+
+        var data = new LibraryStore(root).Data;
+        Assert.Equal(new[] { first, second }, data.MarkedVideos);
+        Assert.True(data.IsMarked(first.ToUpperInvariant()));
+        Assert.False(data.ToggleMark(first.ToUpperInvariant()));
+        Assert.Equal(second, Assert.Single(data.MarkedVideos));
+        Assert.True(data.For(new(first)).IsFavorite);
+        Assert.False(data.For(new(second)).IsFavorite);
     }
 
     [Fact]
